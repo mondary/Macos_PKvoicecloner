@@ -25,15 +25,22 @@
   let shuttingDown = false;
   let voices = [];
   let selectedId = null;
-  // famille active de la bibliothèque : "clone" (Mes voix) ou "piper" (voix
-  // prêtes à l'emploi) — une seule voix active, toutes familles mêlées
+  // famille active de la bibliothèque : "clone" (Mes voix), "piper" ou "phonon"
+  // (voix prêtes à l'emploi) — une seule voix active, toutes familles mêlées
   let familleVoix = "clone";
 
   // Voix Piper « prêtes à l'emploi » (catalogue téléchargeable, sans clonage)
   let piperVoices = [];
   let piperSelected = window.localStorage.getItem("pk-voice-studio-piper") || null;
+  let piperNom = window.localStorage.getItem("pk-voice-studio-piper-nom") || "";
   let piperSpeaker = 0;
+  // Voix Phonon « prêtes à l'emploi » (Gradium, catalogue téléchargeable)
+  let phononVoices = [];
+  let phononSelected = window.localStorage.getItem("pk-voice-studio-phonon") || null;
+  let phononNom = window.localStorage.getItem("pk-voice-studio-phonon-nom") || "";
+  let phononTelechargement = { actif: false, faits: 0, total: 0 };
   let catalogueTimer = null;
+  let phononPollTimer = null;
   let catalogueEnCours = new Set();
 
   let recorder = null;
@@ -53,34 +60,31 @@
 
   /* ---------------------- Navigation par sections ---------------------- */
   const VUES = {
-    studio: "Vue d’ensemble",
-    voices: "Bibliothèque de voix",
-    editor: "Texte vers voix",
+    editor: "Texte → Voix",
+    transcrire: "Voix → Texte",
     books: "Livres",
-    models: "Modèles",
+    voices: "Voix",
+    models: "Moteurs",
     settings: "Réglages",
   };
-  let vueActive = "studio";
+  let vueActive = "editor";
 
   function appliquerVue(id, { pousserAncre = true } = {}) {
     // lien direct vers un livre (#livres/<id>) — utilisé par l'app macOS pour
     // ouvrir le studio des livres directement sur le livre demandé
     const livre = /^livres\/([A-Za-z0-9_-]+)$/.exec(id || "");
     if (livre) { pageLivre = livre[1]; id = "books"; }
-    if (!VUES[id]) id = "studio";
+    if (!VUES[id]) id = "editor";
     vueActive = id;
     document.body.classList.toggle("book-focus", id === "books" && Boolean(pageLivre));
-    const accueil = id === "studio";
     const panneau = document.querySelector(".demo-panel");
-    document.querySelector(".hero").hidden = !accueil;
-    document.querySelector(".dashboard-stats").hidden = !accueil;
-    $("overviewActivity").hidden = !accueil;
     panneau.hidden = !(id === "voices" || id === "editor");
     const stage = document.querySelector(".demo-stage");
     stage.classList.toggle("only-voices", id === "voices");
     stage.classList.toggle("only-editor", id === "editor");
     $("takes").hidden = id !== "editor";
     $("books").hidden = id !== "books";
+    $("transcrire").hidden = id !== "transcrire";
     $("models").hidden = id !== "models";
     $("settings").hidden = id !== "settings";
     document.querySelectorAll(".dashboard-nav a").forEach((lien) => {
@@ -90,6 +94,7 @@
       else lien.removeAttribute("aria-current");
     });
     document.querySelector(".breadcrumbs strong").textContent = VUES[id];
+    if (id === "transcrire") chargerModelesTranscription();
     document.title = `PK Voice Studio — ${VUES[id]}`;
     if (pousserAncre) {
       history.replaceState(null, "", `#${id}`);
@@ -107,6 +112,15 @@
     });
     // naviguer d'une ancre à l'autre ne recharge pas la page : suivre quand même
     window.addEventListener("hashchange", () => appliquerVue(location.hash.slice(1)));
+    // raccourcis : ⌘1…⌘5 pour les destinations, ⌘, pour les réglages
+    const raccourcis = { "1": "editor", "2": "transcrire", "3": "books", "4": "voices", "5": "models", ",": "settings" };
+    window.addEventListener("keydown", (event) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      const cible = raccourcis[event.key];
+      if (!cible) return;
+      event.preventDefault();
+      appliquerVue(cible);
+    });
   }
 
   /* ---------------------- Prises générées & tableau de bord ---------------------- */
@@ -123,7 +137,6 @@
       return;
     }
     renderTakes();
-    renderOverview();
   }
 
   function dureeTexte(secondes) {
@@ -199,59 +212,6 @@
     audios.forEach((take) => list.appendChild(makeTakeRow(take)));
   }
 
-  function renderOverview() {
-    // tuiles
-    $("statVoix").textContent = voices.length || "—";
-    $("statModeles").textContent = modelesInstalles() || "—";
-    $("statLivres").textContent = books.length || "—";
-    $("statPrises").textContent = audios.length || "—";
-
-    // derniers livres
-    const zoneLivres = $("overviewBooks");
-    zoneLivres.textContent = "";
-    if (!books.length) {
-      const vide = document.createElement("div");
-      vide.className = "take-empty";
-      vide.textContent = "Aucun livre — importe un EPUB depuis la section Livres.";
-      zoneLivres.appendChild(vide);
-    } else {
-      books.slice(0, 3).forEach((book) => {
-        const row = document.createElement("div");
-        row.className = "take-row";
-        const info = document.createElement("div");
-        info.className = "take-info";
-        const nom = document.createElement("div");
-        nom.className = "take-name";
-        nom.textContent = book.titre;
-        const detail = document.createElement("div");
-        detail.className = "take-excerpt";
-        const analysees = book.chapitres.filter((c) => c.analyse === "faite").length;
-        detail.textContent = `${book.chapitres.length} chapitres · ${book.mots.toLocaleString("fr-FR")} mots` +
-                             (book.cast?.length ? ` · ${book.cast.length} voix${analysees ? ` · ${analysees} chap. analysés` : ""}` : "");
-        info.append(nom, detail);
-        const ouvrir = document.createElement("button");
-        ouvrir.className = "icon-btn";
-        ouvrir.setAttribute("aria-label", `Ouvrir ${book.titre}`);
-        ouvrir.innerHTML = ICON_ARROW;
-        ouvrir.addEventListener("click", () => ouvrirPageLivre(book.id));
-        row.append(info, ouvrir);
-        zoneLivres.appendChild(row);
-      });
-    }
-
-    // dernières prises
-    const zonePrises = $("overviewTakes");
-    zonePrises.textContent = "";
-    if (!audios.length) {
-      const vide = document.createElement("div");
-      vide.className = "take-empty";
-      vide.textContent = "Aucune prise générée pour le moment.";
-      zonePrises.appendChild(vide);
-    } else {
-      audios.slice(0, 3).forEach((take) => zonePrises.appendChild(makeTakeRow(take)));
-    }
-  }
-
   let modelesCatalogue = [];
 
   function modelesInstalles() {
@@ -320,13 +280,30 @@
   }
 
   function updateGenerateState() {
-    const voixOk = familleVoix === "piper" ? Boolean(piperSelected) : voiceReady;
+    const voixOk = familleVoix === "piper" ? Boolean(piperSelected)
+      : familleVoix === "phonon" ? Boolean(phononSelected) : voiceReady;
     const pret = !shuttingDown && !generating && Boolean(voixOk) && Boolean($("texte").value.trim());
     $("generer").disabled = !pret || Boolean(lectureLive);
     $("lire").disabled = shuttingDown || generating || !voixOk
       || (!lectureLive && !$("texte").value.trim());
     $("lire").setAttribute("aria-pressed", String(Boolean(lectureLive)));
     $("lireLabel").textContent = lectureLive ? "Arrêter" : "Lire";
+  }
+
+  /* La voix active détermine le moteur de synthèse : Piper, Phonon ou clone. */
+  function voixActiveOk() {
+    return familleVoix === "piper" ? Boolean(piperSelected)
+      : familleVoix === "phonon" ? Boolean(phononSelected) : voiceReady;
+  }
+
+  function corpsVoix(base) {
+    if (familleVoix === "piper") {
+      return { ...base, piper_voix: piperSelected, piper_locuteur: piperSpeaker };
+    }
+    if (familleVoix === "phonon") {
+      return { ...base, phonon_voix: phononSelected };
+    }
+    return base;
   }
 
   /* ---------------------- Bibliothèque de voix ---------------------- */
@@ -350,6 +327,7 @@
       return;
     }
     await loadPiperVoix();
+    await loadPhononVoix();
 
     // une voix demandée par un import/enregistrement devient la voix active
     if (selectId && voices.some((v) => v.id === selectId)) {
@@ -359,43 +337,65 @@
 
     const cloneValide = Boolean(selectedId) && voices.some((v) => v.id === selectedId);
     const piperValide = Boolean(piperSelected) && piperVoices.some((v) => v.id === piperSelected);
+    const phononValide = Boolean(phononSelected) && phononVoices.some((v) => v.id === phononSelected);
+    // une voix enregistrée mais absente de la bibliothèque (supprimée du cache,
+    // ancienne version) : on le dit, au lieu de basculer en silence.
+    const perdue = (selectedId && !cloneValide) || (piperSelected && !piperValide)
+      || (phononSelected && !phononValide);
+    const nomPerdu = (selectedId && !cloneValide)
+      ? (voices.find((v) => v.id === selectedId)?.nom || selectedId)
+      : (piperSelected && !piperValide) ? (piperNom || piperSelected)
+        : (phononSelected && !phononValide) ? (phononNom || phononSelected) : "";
     if (!cloneValide) { selectedId = null; voiceReady = false; }
     if (!piperValide) { piperSelected = null; }
-    if (!cloneValide && !piperValide) {
-      // rien d'actif : premier clone, sinon première voix Piper, sinon vide
-      if (voices.length) {
-        await selectVoice(voices[0].id, { silent: true });
-        return;
-      }
-      if (piperVoices.length) {
+    if (!phononValide) { phononSelected = null; }
+
+    const actifValide = familleVoix === "clone" ? cloneValide
+      : familleVoix === "piper" ? piperValide : phononValide;
+    if (!actifValide) {
+      // la famille active suit ce qui existe encore ; à défaut, première voix disponible
+      if (cloneValide) {
+        familleVoix = "clone";
+      } else if (piperValide) {
         familleVoix = "piper";
-        selectPiperVoice(piperVoices[0].id);
+        selectPiperVoice(piperSelected, { silent: true });
+      } else if (phononValide) {
+        familleVoix = "phonon";
+        selectPhononVoice(phononSelected, { silent: true });
+      } else if (voices.length) {
+        await selectVoice(voices[0].id, { silent: true });
+      } else if (piperVoices.length) {
+        familleVoix = "piper";
+        selectPiperVoice(piperVoices[0].id, { silent: true });
+      } else if (phononVoices.length) {
+        familleVoix = "phonon";
+        selectPhononVoice(phononVoices[0].id, { silent: true });
       } else {
         familleVoix = "clone";
         $("transcript").value = "";
         $("transcript").disabled = true;
-        setVoiceStatus("Aucune voix : importe un clip, enregistre-toi, ou télécharge une voix Piper dans le catalogue.");
+        setVoiceStatus("Aucune voix : importe un clip, enregistre-toi, ou télécharge une voix dans les catalogues Piper ou Phonon.");
       }
-    } else {
-      // la famille active suit ce qui existe encore ; une voix Piper active
-      // annonce son état (la carte ne doit pas rester sur « en chargement »)
-      if (familleVoix === "clone" && !cloneValide) {
-        familleVoix = "piper";
-        selectPiperVoice(piperSelected);
-      }
-      if (familleVoix === "piper" && !piperValide) familleVoix = "clone";
     }
     renderVoices();
     majVoixEntetes();
     updateGenerateState();
+    // dernier mot : une voix sélectionnée qui a disparu est signalée, même si
+    // la bascule de famille vient de réécrire le statut.
+    if (perdue) {
+      setVoiceStatus(
+        `« ${nomPerdu} » n’est plus dans la bibliothèque — la voix active a changé. Choisis une voix.`,
+        "error");
+    }
   }
 
   function majVoixEntetes() {
-    const total = voices.length + piperVoices.length;
+    const total = voices.length + piperVoices.length + phononVoices.length;
     $("voiceCount").textContent = total ? `${total} voix` : "0 voix";
     const parties = [];
     if (voices.length) parties.push(`${voices.length} clone${voices.length > 1 ? "s" : ""}`);
     if (piperVoices.length) parties.push(`${piperVoices.length} Piper`);
+    if (phononVoices.length) parties.push(`${phononVoices.length} Phonon`);
     $("voiceFooterCount").textContent = parties.join(" · ");
   }
 
@@ -409,6 +409,31 @@
       piperVoices = payload.voix || [];
     } catch (_) {
       piperVoices = [];
+    }
+  }
+
+  async function loadPhononVoix() {
+    try {
+      const response = await fetch("/api/phonon/voix");
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || "catalogue indisponible");
+      const avant = phononVoices.length;
+      phononVoices = payload.voix || [];
+      phononTelechargement = payload.telechargement || { actif: false, faits: 0, total: 0 };
+      // les 15 voix arrivent par lots : on suit tant que le serveur travaille
+      if (phononTelechargement.actif) {
+        if (!phononPollTimer) {
+          phononPollTimer = window.setInterval(() => refreshVoices(), 1500);
+        }
+      } else if (phononPollTimer) {
+        window.clearInterval(phononPollTimer);
+        phononPollTimer = null;
+        if (phononVoices.length > avant) {
+          notify(`${phononVoices.length} voix Phonon disponibles.`);
+        }
+      }
+    } catch (_) {
+      phononVoices = [];
     }
   }
 
@@ -426,10 +451,12 @@
     }
   }
 
-  function togglePiperApercu(voice, locuteur, bouton) {
+  function togglePiperApercu(voice, locuteur, bouton, source = "piper") {
     if (apercuBouton === bouton && apercuAudio) { stopperApercu(); return; }
     stopperApercu();
-    const audio = new Audio(`/api/piper/apercu/${encodeURIComponent(voice.id)}?locuteur=${locuteur || 0}`);
+    const base = source === "phonon" ? "/api/phonon/apercu/" : "/api/piper/apercu/";
+    const suffix = source === "phonon" ? "" : `?locuteur=${locuteur || 0}`;
+    const audio = new Audio(`${base}${encodeURIComponent(voice.id)}${suffix}`);
     apercuAudio = audio;
     apercuBouton = bouton;
     bouton.classList.add("loading");
@@ -453,7 +480,7 @@
     });
   }
 
-  function boutonApercu(voice, locuteur = 0) {
+  function boutonApercu(voice, locuteur = 0, source = "piper") {
     const play = document.createElement("button");
     play.className = "play";
     play.type = "button";
@@ -462,7 +489,7 @@
     play.innerHTML = ICON_PLAY;
     play.addEventListener("click", (event) => {
       event.stopPropagation();
-      togglePiperApercu(voice, locuteur, play);
+      togglePiperApercu(voice, locuteur, play, source);
     });
     return play;
   }
@@ -514,6 +541,8 @@
       piperSpeaker = 0;
     }
     window.localStorage.setItem("pk-voice-studio-piper", id);
+    piperNom = voice.nom || "";
+    window.localStorage.setItem("pk-voice-studio-piper-nom", piperNom);
     document.querySelectorAll(".piper-row").forEach((r) => {
       r.classList.toggle("selected",
         r.dataset.pvid === id && Number(r.dataset.plocuteur) === piperSpeaker);
@@ -529,15 +558,80 @@
       const response = await fetch(`/api/piper/voix/${encodeURIComponent(voice.id)}`, { method: "DELETE" });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail || "suppression impossible");
-      if (piperSelected === voice.id) { piperSelected = null; piperSpeaker = 0; }
       notify(`Voix ${voice.nom} supprimée du cache.`);
-      await refreshVoices();
+      await refreshVoices();   // la sélection invalide est détectée et signalée
     } catch (error) {
       notify(`Suppression impossible : ${error.message}`, "error");
     }
   }
 
-  /* ---------------- Catalogue des voix Piper ---------------- */
+  /* ---------------- Voix Phonon (catalogue, sans clonage) ---------------- */
+
+  function phononRow(voice) {
+    const row = document.createElement("div");
+    const choisi = voice.id === phononSelected && familleVoix === "phonon";
+    row.className = `piper-row${choisi ? " selected" : ""}`;
+    row.tabIndex = 0;
+    row.dataset.pvid = voice.id;
+    row.dataset.plocuteur = "0";
+    row.setAttribute("role", "button");
+    const designation = `${prettyName(voice.nom)} · ${voice.genre}${voice.age ? ` · ${voice.age}` : ""}`;
+    row.setAttribute("aria-label", `Voix ${designation}, ${voice.langue}`);
+    row.innerHTML =
+      `<span class="check" aria-hidden="true">✓</span>` +
+      `<span class="vname">${designation.replace(/</g, "&lt;")}</span>` +
+      `<span class="piper-meta">` +
+      `<span class="piper-lang">${voice.langue}</span>` +
+      `<span class="piper-badge">${voice.taille_mo} Mo</span></span>`;
+
+    const play = boutonApercu(voice, 0, "phonon");
+    row.appendChild(play);
+    const del = document.createElement("button");
+    del.className = "vdel";
+    del.type = "button";
+    del.setAttribute("aria-label", `Supprimer la voix ${voice.nom} du cache`);
+    del.innerHTML = ICON_TRASH;
+    del.addEventListener("click", (event) => { event.stopPropagation(); deletePhononVoice(voice); });
+    row.appendChild(del);
+    const activate = () => selectPhononVoice(voice.id);
+    row.addEventListener("click", activate);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); }
+    });
+    return row;
+  }
+
+  function selectPhononVoice(id, { silent = false } = {}) {
+    const voice = phononVoices.find((v) => v.id === id);
+    if (!voice) return;
+    phononSelected = id;
+    familleVoix = "phonon";
+    window.localStorage.setItem("pk-voice-studio-phonon", id);
+    phononNom = voice.nom || "";
+    window.localStorage.setItem("pk-voice-studio-phonon-nom", phononNom);
+    document.querySelectorAll(".piper-row").forEach((r) => {
+      r.classList.toggle("selected",
+        r.dataset.pvid === id && familleVoix === "phonon");
+    });
+    document.querySelectorAll(".voice-row").forEach((r) => r.classList.remove("selected"));
+    updateGenerateState();
+    if (!silent) setVoiceStatus(`Voix ${voice.nom} prête — écris ton texte.`);
+  }
+
+  async function deletePhononVoice(voice) {
+    if (!window.confirm(`Supprimer la voix ${voice.nom} (${voice.taille_mo} Mo) du cache ?`)) return;
+    try {
+      const response = await fetch(`/api/phonon/voix/${encodeURIComponent(voice.id)}`, { method: "DELETE" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || "suppression impossible");
+      notify(`Voix ${voice.nom} supprimée du cache.`);
+      await refreshVoices();   // la sélection invalide est détectée et signalée
+    } catch (error) {
+      notify(`Suppression impossible : ${error.message}`, "error");
+    }
+  }
+
+  /* ---------------- Catalogue des voix Piper & Phonon ---------------- */
 
   function fermerCatalogue() {
     clearInterval(catalogueTimer);
@@ -561,7 +655,38 @@
     }, 80);
   }
 
-  async function ouvrirCatalogue() {
+  /* Depuis Modèles : ouvre la bibliothèque de voix sur la section Phonon. */
+  function voirVoixPhonon() {
+    appliquerVue("voices");
+    window.setTimeout(() => {
+      const section = document.querySelector('.voice-section[data-famille="phonon"]');
+      if (!section) return;
+      section.scrollIntoView({ behavior: "smooth", block: "center" });
+      section.classList.add("flash");
+      window.setTimeout(() => section.classList.remove("flash"), 1900);
+    }, 80);
+  }
+
+  /* Configuration des catalogues de voix « prêtes à l'emploi » (Piper, Phonon). */
+  const CATALOGUES = {
+    piper: {
+      titre: "Catalogue de voix Piper",
+      sous: "Voix prêtes à l'emploi, 100 % hors-ligne — un fichier de 20 à 80 Mo par voix.",
+      recherche: "Rechercher (siwis, upmc, français…)",
+      catalogue: (params) => `/api/piper/catalogue?${params}`,
+      api: (id) => `/api/piper/voix/${encodeURIComponent(id)}`,
+    },
+    phonon: {
+      titre: "Catalogue de voix Phonon",
+      sous: "Voix françaises Gradium, 100 % hors-ligne — 0,3 Mo par voix (modèle Phonon FR ~120 Mo).",
+      recherche: "Rechercher (Marius, Solène, femme…)",
+      catalogue: (params) => `/api/phonon/catalogue?${params}`,
+      api: (id) => `/api/phonon/voix/${encodeURIComponent(id)}`,
+    },
+  };
+
+  async function ouvrirCatalogue(source = "piper") {
+    const cfg = CATALOGUES[source] || CATALOGUES.piper;
     const overlay = $("catalogOverlay");
     overlay.textContent = "";
     const panneau = document.createElement("div");
@@ -570,8 +695,8 @@
     const head = document.createElement("div");
     head.className = "catalog-head";
     const titre = document.createElement("div");
-    titre.innerHTML = "<strong>Catalogue de voix Piper</strong>" +
-      "<span>Voix prêtes à l'emploi, 100 % hors-ligne — un fichier de 20 à 80 Mo par voix.</span>";
+    titre.innerHTML = `<strong>${cfg.titre}</strong>` +
+      `<span>${cfg.sous}</span>`;
     const close = document.createElement("button");
     close.className = "catalog-close";
     close.type = "button";
@@ -584,7 +709,7 @@
     filtres.className = "catalog-filters";
     const recherche = document.createElement("input");
     recherche.type = "search";
-    recherche.placeholder = "Rechercher (siwis, upmc, français…)";
+    recherche.placeholder = cfg.recherche;
     const langue = document.createElement("select");
     langue.setAttribute("aria-label", "Filtrer par langue");
     filtres.append(recherche, langue);
@@ -612,7 +737,7 @@
       if (recherche.value.trim()) params.set("q", recherche.value.trim());
       if (langue.value && langue.value !== "*") params.set("langue", langue.value);
       try {
-        const response = await fetch(`/api/piper/catalogue?${params}`);
+        const response = await fetch(cfg.catalogue(params));
         catalogue = await response.json();
         if (!response.ok) throw new Error(catalogue.detail || "catalogue indisponible");
       } catch (error) {
@@ -623,12 +748,17 @@
       // le filtre langue se construit à partir du premier chargement complet
       if (!langues.size && !params.toString()) {
         const compteur = new Map();
-        catalogue.voix.forEach((v) => compteur.set(v.langue_nom || v.langue, (compteur.get(v.langue_nom || v.langue) || 0) + 1));
+        catalogue.voix.forEach((v) => {
+          const nom = v.langue_nom || v.langue;
+          const entree = compteur.get(nom) || { n: 0, code: v.langue };
+          entree.n += 1;
+          compteur.set(nom, entree);
+        });
         langues.set("*", "Toutes les langues");
-        langue.append(...[...compteur.entries()].sort((a, b) => b[1] - a[1]).map(([nom]) => {
+        langue.append(...[...compteur.entries()].sort((a, b) => b[1].n - a[1].n).map(([nom, entree]) => {
           const option = document.createElement("option");
-          option.value = nom === "Français" ? "fr" : nom;
-          option.textContent = `${nom} (${compteur.get(nom)})`;
+          option.value = nom === "Français" ? "fr" : entree.code;
+          option.textContent = `${nom} (${entree.n})`;
           return option;
         }));
         langue.insertBefore(new Option("Toutes les langues", "*"), langue.firstChild);
@@ -656,10 +786,14 @@
       const nom = document.createElement("span");
       nom.className = "cat-nom";
       nom.textContent = `${prettyName(voice.nom)}${voice.locuteurs > 1 ? ` (${voice.locuteurs} voix)` : ""}`;
+      if (source === "phonon" && voice.description) nom.title = voice.description;
       const meta = document.createElement("div");
       meta.className = "cat-meta";
+      const qualite = source === "phonon"
+        ? `${voice.genre}${voice.age ? ` · ${voice.age}` : ""}`
+        : voice.qualite;
       meta.innerHTML = `<span class="cat-lang">${voice.langue} · ${voice.langue_nom || ""}</span>` +
-        `<span class="cat-qualite">${voice.qualite}</span>` +
+        `<span class="cat-qualite">${qualite}</span>` +
         `<span class="cat-taille">${voice.taille_mo} Mo</span>`;
       info.append(nom, meta);
       const bouton = document.createElement("button");
@@ -675,7 +809,7 @@
         bouton.addEventListener("click", async () => {
           bouton.disabled = true;
           try {
-            const response = await fetch(`/api/piper/voix/${encodeURIComponent(voice.id)}`, { method: "DELETE" });
+            const response = await fetch(cfg.api(voice.id), { method: "DELETE" });
             const payload = await response.json();
             if (!response.ok) throw new Error(payload.detail || "suppression impossible");
             catalogueEnCours.delete(voice.id);
@@ -692,7 +826,7 @@
           bouton.disabled = true;
           catalogueEnCours.add(voice.id);
           try {
-            const response = await fetch(`/api/piper/voix/${encodeURIComponent(voice.id)}/installer`, { method: "POST" });
+            const response = await fetch(`${cfg.api(voice.id)}/installer`, { method: "POST" });
             const payload = await response.json();
             if (!response.ok) throw new Error(payload.detail || "installation impossible");
             if (payload.installe) catalogueEnCours.delete(voice.id);
@@ -704,7 +838,7 @@
         });
       }
       row.append(info);
-      if (voice.telechargee) row.append(boutonApercu(voice, 0));
+      if (voice.telechargee) row.append(boutonApercu(voice, 0, source));
       else {
         const play = document.createElement("button");
         play.className = "play";
@@ -783,6 +917,40 @@
       sectionPiper.appendChild(vide);
     }
     list.appendChild(sectionPiper);
+
+    const sectionPhonon = document.createElement("div");
+    sectionPhonon.className = "voice-section";
+    sectionPhonon.dataset.famille = "phonon";
+    const entetePhonon = enteteSectionVoix(
+      "Voix Phonon",
+      phononTelechargement.actif
+        ? `${phononVoices.length} · ${phononTelechargement.faits}/${phononTelechargement.total}…`
+        : String(phononVoices.length),
+      "Voix françaises Gradium, hors-ligne, sans clonage");
+    const cataloguePhonon = document.createElement("button");
+    cataloguePhonon.className = "voice-section-add";
+    cataloguePhonon.type = "button";
+    cataloguePhonon.textContent = "Catalogue";
+    cataloguePhonon.title = "Télécharger ou retirer des voix Phonon (~0,3 Mo la voix)";
+    cataloguePhonon.addEventListener("click", () => ouvrirCatalogue("phonon"));
+    entetePhonon.appendChild(cataloguePhonon);
+    sectionPhonon.appendChild(entetePhonon);
+    if (phononVoices.length) {
+      phononVoices.forEach((voice) => sectionPhonon.appendChild(phononRow(voice)));
+    } else {
+      const vide = document.createElement("div");
+      vide.className = "voice-section-vide";
+      vide.textContent = "Aucune voix Phonon téléchargée.";
+      const lien = document.createElement("button");
+      lien.className = "pill-light";
+      lien.type = "button";
+      lien.textContent = "Ouvrir le catalogue";
+      lien.addEventListener("click", () => ouvrirCatalogue("phonon"));
+      vide.appendChild(document.createElement("br"));
+      vide.appendChild(lien);
+      sectionPhonon.appendChild(vide);
+    }
+    list.appendChild(sectionPhonon);
   }
 
   function enteteSectionVoix(titre, compte, aide) {
@@ -1080,16 +1248,14 @@
   async function createTake() {
     if (shuttingDown) return;
     const text = $("texte").value.trim();
-    const voixOk = familleVoix === "piper" ? Boolean(piperSelected) : voiceReady;
+    const voixOk = voixActiveOk();
     if (!voixOk || !text || generating) return;
     setGenerating(true);
     $("resultPanel").classList.remove("show");
     $("progress").style.width = "0%";
     setTakeStatus("La prise entre en cabine…");
 
-    const corps = familleVoix === "piper"
-      ? { texte: text, vitesse: speed, tonalite, piper_voix: piperSelected, piper_locuteur: piperSpeaker }
-      : { texte: text, vitesse: speed, tonalite, transcript: $("transcript").value };
+    const corps = corpsVoix({ texte: text, vitesse: speed, tonalite, transcript: $("transcript").value });
     try {
       const response = await fetch("/api/generer", {
         method: "POST",
@@ -1252,10 +1418,13 @@
       const reglages = reglagesVoix(book, speaker);
       const texte = ligne.querySelector(".cl-text")?.textContent || "";
       const piper = referenceId.match(/^piper:([^:]+)(?::(\d+))?$/);
+      const phonon = referenceId.match(/^phonon:([A-Za-z0-9_-]+)$/);
       return piper
         ? { texte, piper_voix: piper[1], piper_locuteur: Number(piper[2] || 0), ...reglages }
-        : { texte, reference_id: referenceId, ...reglages };
-    }).filter((segment) => segment.texte.trim() && (segment.piper_voix || segment.reference_id));
+        : phonon
+          ? { texte, phonon_voix: phonon[1], ...reglages }
+          : { texte, reference_id: referenceId, ...reglages };
+    }).filter((segment) => segment.texte.trim() && (segment.piper_voix || segment.phonon_voix || segment.reference_id));
     if (!segments.length) {
       statut.className = "chapter-status dirty";
       statut.textContent = "Aucune voix associée aux rôles du chapitre.";
@@ -1307,11 +1476,9 @@
   async function demarrerLecture() {    if (lectureLive) { arreterLecture(); return; }
     if (shuttingDown || generating) return;
     const text = $("texte").value.trim();
-    const voixOk = familleVoix === "piper" ? Boolean(piperSelected) : voiceReady;
+    const voixOk = voixActiveOk();
     if (!text || !voixOk) return;
-    const corps = familleVoix === "piper"
-      ? { texte: text, vitesse: speed, tonalite, piper_voix: piperSelected, piper_locuteur: piperSpeaker }
-      : { texte: text, vitesse: speed, tonalite, transcript: $("transcript").value };
+    const corps = corpsVoix({ texte: text, vitesse: speed, tonalite, transcript: $("transcript").value });
     $("resultat").pause();
     previewAudio.pause();
     $("livePanel").hidden = false;
@@ -1341,17 +1508,19 @@
     if (shuttingDown) return;
     let payload;
     let voixPiper = { voix: [] };
+    let voixPhonon = { voix: [] };
     try {
-      [payload, voixPiper] = await Promise.all([
+      [payload, voixPiper, voixPhonon] = await Promise.all([
         fetch("/api/modeles").then((r) => r.json()),
         fetch("/api/piper/voix").then((r) => r.json()).catch(() => ({ voix: [] })),
+        fetch("/api/phonon/voix").then((r) => r.json()).catch(() => ({ voix: [] })),
       ]);
     } catch (_) {
       return;
     }
     piperVoices = voixPiper.voix || [];
+    phononVoices = voixPhonon.voix || [];
     modelesCatalogue = payload.modeles || [];
-    renderOverview();
     const list = $("modelesList");
     list.textContent = "";
     let enCours = false;
@@ -1364,6 +1533,7 @@
                         aide: "Les petits modèles d'analyse locale — ils repèrent les dialogues pour vérifier l'attribution des voix." },
     };
     let lastCategory = "";
+    let lastRole = "";
     (payload.modeles || []).forEach((m) => {
       const category = m.categorie || "tts";
       if (category !== lastCategory) {
@@ -1383,14 +1553,35 @@
         heading.append(icone, titres);
         list.appendChild(heading);
         lastCategory = category;
+        lastRole = "";
+      }
+      // TTS : distinguer clairement clonage (ta voix) et voix prêtes à l'emploi
+      const role = m.role || (category === "tts" ? "clonage" : category);
+      if (category === "tts" && role !== lastRole) {
+        const sous = document.createElement("div");
+        sous.className = "models-sous-categorie";
+        sous.textContent = role === "clonage"
+          ? "Clonage — le moteur dit ton texte avec ta voix"
+          : "Voix prêtes à l'emploi — sans clonage, catalogue téléchargeable";
+        list.appendChild(sous);
+        lastRole = role;
       }
       const item = document.createElement("div");
       item.className = "model-item";
+      const titres = document.createElement("div");
+      titres.className = "model-titres";
       const link = document.createElement("a");
       link.href = `https://huggingface.co/${m.repo}`;
       link.target = "_blank";
       link.rel = "noopener";
       link.textContent = `${m.label} · ${m.taille}`;
+      titres.appendChild(link);
+      if (m.resume) {
+        const resume = document.createElement("small");
+        resume.className = "model-resume";
+        resume.textContent = m.resume;
+        titres.appendChild(resume);
+      }
       const actions = document.createElement("div");
       actions.className = "model-actions";
       if (m.etat === "en_cours") {
@@ -1441,60 +1632,111 @@
         btn.addEventListener("click", () => installerModele(m.id));
         actions.appendChild(btn);
       }
-      item.append(link, actions);
-      // Piper : les voix téléchargées s'écoutent ici même, sans quitter les Modèles
-      if (m.id === "piper") {
-        item.classList.add("model-item-piper");
-        const zone = document.createElement("div");
-        zone.className = "model-voix";
-        if (piperVoices.length) {
-          piperVoices.forEach((voice) => {
-            const puce = document.createElement("span");
-            puce.className = "model-voix-puce";
-            puce.append(boutonApercu(voice, 0),
-                        document.createTextNode(`${prettyName(voice.nom)} · ${voice.qualite}`));
-            zone.appendChild(puce);
-          });
-          const lien = document.createElement("button");
-          lien.className = "pill-light";
-          lien.type = "button";
-          lien.textContent = "Catalogue de voix";
-          lien.addEventListener("click", ouvrirCatalogue);
-          const voir = document.createElement("button");
-          voir.className = "pill-light";
-          voir.type = "button";
-          voir.textContent = "Voir les voix";
-          voir.title = "Ouvre la bibliothèque de voix sur la section Voix Piper";
-          voir.addEventListener("click", voirVoixPiper);
-          zone.append(lien, voir);
-        } else {
-          const vide = document.createElement("span");
-          vide.className = "model-voix-vide";
-          vide.textContent = "Aucune voix téléchargée pour l'instant.";
-          const lien = document.createElement("button");
-          lien.className = "pill-light";
-          lien.type = "button";
-          lien.textContent = "Ouvrir le catalogue de voix";
-          lien.addEventListener("click", ouvrirCatalogue);
-          zone.append(vide, lien);
-        }
-        item.appendChild(zone);
-      }
+      item.append(titres, actions);
       if (m.etat === "erreur") {
         const erreur = document.createElement("div");
         erreur.className = "model-erreur";
-        erreur.textContent = m.erreur;
+        // les URL du message deviennent de vrais liens cliquables
+        const morceaux = String(m.erreur || "").split(/(https?:\/\/[^\s·]+)/g);
+        morceaux.forEach((morceau) => {
+          if (/^https?:\/\//.test(morceau)) {
+            const a = document.createElement("a");
+            a.href = morceau;
+            a.target = "_blank";
+            a.rel = "noopener";
+            a.textContent = morceau.replace(/^https?:\/\//, "").replace(/\/$/, "");
+            erreur.appendChild(a);
+          } else {
+            erreur.appendChild(document.createTextNode(morceau));
+          }
+        });
         item.appendChild(erreur);
         if (m.aide === "gated") {
           const guide = document.createElement("div");
           guide.className = "model-guide";
-          const etapes = [
-            `<a href="https://huggingface.co/${m.repo}" target="_blank" rel="noopener">1. Ouvrir la page du modèle</a> et accepter les conditions (« Agree and access repository »)`,
-            `<a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">2. Créer un token</a> — « Create new token » → type « Read » → copier le hf_…`,
-            `3. Le coller dans « Token Hugging Face » ci-dessus → Enregistrer`,
-            `4. Recliquer <b>Installer</b> ici même`,
-          ];
-          guide.innerHTML = etapes.join("<br>");
+          const lienModele = m.lien_modele || `https://huggingface.co/${m.repo}`;
+          const lienToken = m.lien_token || "https://huggingface.co/settings/tokens";
+          const bouton = (url, libelle, titre) => {
+            const a = document.createElement("a");
+            a.href = url;
+            a.target = "_blank";
+            a.rel = "noopener";
+            a.className = "pill-light";
+            a.style.textDecoration = "none";
+            a.textContent = libelle;
+            a.title = titre || url;
+            return a;
+          };
+          const texte = [];
+          if (m.compte_hf) {
+            texte.push(`Token enregistré (compte <b>${m.compte_hf}</b>) — il reste une étape :`);
+            texte.push("clique <b>« Page du modèle »</b>, puis <b>« Agree and access repository »</b> avec ce compte.");
+          } else {
+            texte.push("Une seule fois :");
+            texte.push("1. <b>« Page du modèle »</b> → <b>« Agree and access repository »</b> (connecté à ton compte HF)");
+            texte.push("2. <b>« Page des tokens »</b> → <i>Create new token</i> → type <b>Read</b> → copie le <code>hf_…</code>");
+            texte.push("3. Colle-le juste ici et clique <b>« Enregistrer le token et installer »</b>");
+          }
+          const lignes = document.createElement("div");
+          lignes.innerHTML = texte.join("<br>");
+          const actionsGuide = document.createElement("div");
+          actionsGuide.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:6px";
+          actionsGuide.append(
+            bouton(lienModele, "Page du modèle", "Ouvrir la page du modèle — accepter les conditions"),
+            bouton(lienToken, "Page des tokens", "Créer un token Hugging Face (Read)"),
+          );
+          guide.append(lignes, actionsGuide);
+          // champ token directement dans la carte : plus besoin de chercher Réglages
+          const ligneToken = document.createElement("div");
+          ligneToken.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center";
+          const champ = document.createElement("input");
+          champ.type = "password";
+          champ.placeholder = "hf_… (ton token Hugging Face)";
+          champ.autocomplete = "off";
+          champ.spellcheck = false;
+          champ.style.cssText = "flex:1;min-width:180px;padding:6px 9px;border:1px solid var(--line-2);border-radius:6px;font:12px/1.4 var(--text,inherit);background:var(--white,transparent);color:inherit";
+          const envoyer = document.createElement("button");
+          envoyer.className = "model-installer";
+          envoyer.type = "button";
+          envoyer.textContent = "Enregistrer le token et installer";
+          const statutToken = document.createElement("span");
+          statutToken.className = "chapter-status";
+          envoyer.addEventListener("click", async () => {
+            const jeton = champ.value.trim();
+            if (!jeton) {
+              statutToken.textContent = "Colle d’abord ton token hf_….";
+              statutToken.className = "chapter-status dirty";
+              return;
+            }
+            envoyer.disabled = true;
+            statutToken.textContent = "Enregistrement du token…";
+            statutToken.className = "chapter-status";
+            try {
+              const r = await fetch("/api/hf/token", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ token: jeton }),
+              });
+              const p = await r.json();
+              if (!r.ok) throw new Error(p.detail || "token refusé");
+              champ.value = "";
+              if (!p.valide) {
+                statutToken.textContent = "Token refusé par Hugging Face — vérifie-le sur la page des tokens.";
+                statutToken.className = "chapter-status dirty";
+              } else {
+                statutToken.textContent = `Token enregistré (compte ${p.compte}) — installation…`;
+                statutToken.className = "chapter-status saved";
+              }
+              rafraichirHfStatut();
+              await installerModele(m.id);
+            } catch (error) {
+              statutToken.textContent = error.message;
+              statutToken.className = "chapter-status dirty";
+            } finally {
+              envoyer.disabled = false;
+            }
+          });
+          ligneToken.append(champ, envoyer);
+          guide.append(ligneToken, statutToken);
           item.appendChild(guide);
         }
       }
@@ -1502,7 +1744,7 @@
       const engine = document.querySelector(`.engine[data-moteur="${m.moteur}"]`);
       if (engine) engine.classList.toggle("hidden", !m.installe);
     });
-    if (enCours) setTimeout(refreshModeles, 2000);
+    if (enCours || phononTelechargement.actif) setTimeout(refreshModeles, 2000);
   }
 
   async function installerModele(id, relancerMoteur = false) {
@@ -1572,6 +1814,24 @@
     }
   }
 
+  async function rafraichirHfStatut() {
+    try {
+      const payload = await (await fetch("/api/hf/token")).json();
+      if (payload.valide) {
+        $("hfStatut").textContent = `Token enregistré · compte ${payload.compte}`;
+        $("hfStatut").className = "chapter-status saved";
+      } else if (payload.configure) {
+        $("hfStatut").textContent = "Token enregistré mais refusé par Hugging Face — crée-en un nouveau (Read).";
+        $("hfStatut").className = "chapter-status dirty";
+      } else {
+        $("hfStatut").textContent = "Aucun token enregistré — nécessaire pour les modèles protégés (Phonon FR).";
+        $("hfStatut").className = "chapter-status";
+      }
+    } catch (_) {
+      // serveur occupé : le statut se rafraîchira au prochain passage
+    }
+  }
+
   async function enregistrerHfToken() {
     const token = $("hfChamp").value.trim();
     $("hfBouton").disabled = true;
@@ -1586,15 +1846,162 @@
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail || "enregistrement impossible");
       $("hfChamp").value = "";
-      $("hfStatut").textContent = payload.configure ? "Token enregistré — relance Installer." : "Token retiré.";
-      $("hfStatut").className = `chapter-status ${payload.configure ? "saved" : ""}`;
+      if (!payload.configure) {
+        $("hfStatut").textContent = "Token retiré.";
+        $("hfStatut").className = "chapter-status";
+      } else if (payload.valide) {
+        $("hfStatut").textContent = `Token enregistré · compte ${payload.compte} — relance Installer.`;
+        $("hfStatut").className = "chapter-status saved";
+      } else {
+        $("hfStatut").textContent = "Token refusé par Hugging Face — vérifie-le et réessaie.";
+        $("hfStatut").className = "chapter-status dirty";
+      }
       notify(payload.configure ? "Token Hugging Face enregistré." : "Token Hugging Face retiré.");
+      refreshModeles();
     } catch (error) {
       $("hfStatut").textContent = error.message;
       $("hfStatut").className = "chapter-status dirty";
     } finally {
       $("hfBouton").disabled = false;
     }
+  }
+
+  /* ---------------------- Voix → Texte (transcription) ---------------------- */
+  let transcribeJob = null;
+  let transcribeTimer = null;
+  let transcribeNom = "";
+
+  async function chargerModelesTranscription() {
+    const select = $("transcribeModele");
+    if (!select) return;
+    const modeles = (modelesCatalogue || []).filter((m) => m.categorie === "transcription");
+    select.textContent = "";
+    modeles.forEach((m) => {
+      const option = document.createElement("option");
+      option.value = m.id;
+      option.textContent = `${m.label}${m.installe ? "" : " — à installer"}`;
+      option.disabled = !m.installe;
+      if (m.actif) option.selected = true;
+      select.appendChild(option);
+    });
+    const installe = modeles.find((m) => m.installe);
+    if (installe && !modeles.some((m) => m.actif && m.installe)) select.value = installe.id;
+  }
+
+  function setTranscribeStatut(texte, ton = "") {
+    const zone = $("transcribeStatut");
+    zone.textContent = texte;
+    zone.className = `chapter-status ${ton}`;
+  }
+
+  async function transcrireFichier(fichier) {
+    if (!fichier) return;
+    const modele = $("transcribeModele").value;
+    if (!modele) {
+      setTranscribeStatut("Aucun modèle de transcription installé — onglet Moteurs.", "error");
+      return;
+    }
+    clearInterval(transcribeTimer);
+    const choisie = (modelesCatalogue || []).find((m) => m.id === modele);
+    if (choisie && !choisie.actif) {
+      try {
+        await fetch(`/api/modeles/${encodeURIComponent(modele)}/activer`, { method: "POST" });
+      } catch (_) { /* la transcription dira si le modèle manque */ }
+    }
+    transcribeNom = fichier.name || "transcription";
+    setTranscribeStatut(`Transcription de « ${transcribeNom} »… (${(fichier.size / 1e6).toFixed(1)} Mo)`);
+    $("transcribeCopier").disabled = true;
+    $("transcribeTelecharger").disabled = true;
+    $("transcribeResultat").value = "";
+    const corps = new FormData();
+    corps.append("audio", fichier);
+    let job;
+    try {
+      const reponse = await fetch("/api/transcrire", { method: "POST", body: corps });
+      const payload = await reponse.json();
+      if (!reponse.ok) throw new Error(payload.detail || "transcription impossible");
+      job = payload.job;
+    } catch (error) {
+      setTranscribeStatut(error.message, "error");
+      return;
+    }
+    transcribeJob = job;
+    let debut = Date.now();
+    transcribeTimer = window.setInterval(async () => {
+      try {
+        const etat = await (await fetch(`/api/job/${job}`)).json();
+        const ecoule = Math.round((Date.now() - debut) / 1000);
+        if (etat.etat === "pret") {
+          clearInterval(transcribeTimer);
+          transcribeTimer = null;
+          $("transcribeResultat").value = etat.texte || "";
+          $("transcribeCopier").disabled = false;
+          $("transcribeTelecharger").disabled = !etat.texte;
+          const mots = (etat.texte || "").trim().split(/\s+/).filter(Boolean).length;
+          setTranscribeStatut(`${mots} mots transcrits en ${ecoule} s · ${etat.nom || transcribeNom}`, "saved");
+          notify("Transcription terminée.");
+        } else if (etat.etat === "erreur") {
+          clearInterval(transcribeTimer);
+          transcribeTimer = null;
+          setTranscribeStatut(etat.erreur || "transcription échouée", "error");
+        } else {
+          setTranscribeStatut(`Transcription en cours… ${ecoule} s`, "");
+        }
+      } catch (_) { /* une passe ratée n'arrête pas le suivi */ }
+    }, 1200);
+  }
+
+  function bindTranscribeEvents() {
+    const input = $("transcribeFichier");
+    const zone = $("transcrireZone");
+    if (!input || !zone) return;
+    $("transcribeChoisir").addEventListener("click", () => input.click());
+    input.addEventListener("change", () => {
+      const fichier = input.files && input.files[0];
+      input.value = "";
+      transcrireFichier(fichier);
+    });
+    ["dragenter", "dragover"].forEach((type) => zone.addEventListener(type, (event) => {
+      event.preventDefault();
+      zone.classList.add("survol");
+    }));
+    ["dragleave", "drop"].forEach((type) => zone.addEventListener(type, (event) => {
+      event.preventDefault();
+      zone.classList.remove("survol");
+    }));
+    zone.addEventListener("drop", (event) => {
+      const fichier = event.dataTransfer?.files?.[0];
+      transcrireFichier(fichier);
+    });
+    $("transcribeCopier").addEventListener("click", async () => {
+      const texte = $("transcribeResultat").value;
+      if (!texte) return;
+      try {
+        await navigator.clipboard.writeText(texte);
+        notify("Texte copié.");
+      } catch (_) {
+        $("transcribeResultat").select();
+        document.execCommand("copy");
+        notify("Texte copié.");
+      }
+    });
+    $("transcribeTelecharger").addEventListener("click", () => {
+      const texte = $("transcribeResultat").value;
+      if (!texte) return;
+      const lien = document.createElement("a");
+      lien.href = URL.createObjectURL(new Blob([texte], { type: "text/plain;charset=utf-8" }));
+      lien.download = `${(transcribeNom || "transcription").replace(/\.[^.]+$/, "")}.txt`;
+      lien.click();
+      URL.revokeObjectURL(lien.href);
+    });
+    $("transcribeModele").addEventListener("change", async () => {
+      const modele = $("transcribeModele").value;
+      if (!modele) return;
+      try {
+        await fetch(`/api/modeles/${encodeURIComponent(modele)}/activer`, { method: "POST" });
+        notify("Modèle de transcription activé.");
+      } catch (_) { /* silencieux : l'état reste visible dans Moteurs */ }
+    });
   }
 
   /* ---------------------- Livres & audiobooks ---------------------- */
@@ -1626,6 +2033,11 @@
       const noms = voix.locuteur_noms || {};
       const locuteur = piper[2] != null ? Object.keys(noms).find((n) => String(noms[n]) === piper[2]) : null;
       return `${voix.nom}${locuteur ? ` — ${locuteur}` : ""} (Piper)`;
+    }
+    const phonon = String(id).match(/^phonon:([A-Za-z0-9_-]+)$/);
+    if (phonon) {
+      const voix = phononVoices.find((v) => v.id === phonon[1]);
+      return voix ? `${voix.nom} (Phonon)` : `${phonon[1]} (Phonon)`;
     }
     return id;
   }
@@ -2021,6 +2433,19 @@
       erreur.className = "analyse-erreur";
       erreur.textContent = `Analyse interrompue : ${analyse.erreur || "erreur inconnue"}`;
       zone.appendChild(erreur);
+      // panne la plus fréquente : le compte du service IA est à sec. On dit
+      // clairement ce qui est payant et comment continuer SANS clé.
+      const message = String(analyse.erreur || "");
+      if (/token|quota|cr[eé]dit|402|429|insufficient|balance/i.test(message)) {
+        const aide = document.createElement("div");
+        aide.className = "analyse-erreur";
+        aide.style.cssText = "margin-top:6px;color:var(--ink-2)";
+        aide.innerHTML = "L’analyse des rôles est la <b>seule étape qui consomme des tokens</b> (service IA externe). " +
+          "Le découpage, l’attribution automatique des voix et la génération audio sont <b>locaux et gratuits</b>. " +
+          "Pour continuer : utilise une <b>IA locale sans clé</b> (Réglages → Providers IA → Ollama/LM Studio) " +
+          "ou <b>attribue les voix à la main</b> (étape 3) — les chapitres déjà analysés restent utilisables.";
+        zone.appendChild(aide);
+      }
     } else if (analyse.etat === "faite") {
       const fait = document.createElement("div");
       fait.className = "chapter-stats";
@@ -2109,7 +2534,6 @@
       if (vueActive === "books") document.querySelector(".breadcrumbs strong").textContent = "Livres";
     }
     if (books.some((b) => b.analyse?.etat === "en_cours")) surveillerAnalyses();
-    renderOverview();
     premierRenduLivres = false;
   }
 
@@ -2252,12 +2676,13 @@
       pending.textContent = "Chargement de la bibliothèque de voix…";
       section.appendChild(pending);
       if (!voicesLoad) {
-        // clones de la bibliothèque + voix Piper téléchargées (chaque
+        // clones de la bibliothèque + voix Piper et Phonon téléchargées (chaque
         // locuteur d'une voix multi-locuteurs devient une option)
         voicesLoad = Promise.all([
           fetch("/api/voix").then((r) => r.json()).catch(() => ({ voix: [] })),
           fetch("/api/piper/voix").then((r) => r.json()).catch(() => ({ voix: [] })),
-        ]).then(([clones, piper]) => {
+          fetch("/api/phonon/voix").then((r) => r.json()).catch(() => ({ voix: [] })),
+        ]).then(([clones, piper, phonon]) => {
           const options = (clones.voix || []).map((v) => ({ valeur: v.id, libelle: v.nom }));
           (piper.voix || []).forEach((v) => {
             const noms = Object.entries(v.locuteur_noms || {});
@@ -2270,7 +2695,11 @@
               options.push({ valeur: `piper:${v.id}`, libelle: `${v.nom} · Piper (${v.qualite})` });
             }
           });
+          (phonon.voix || []).forEach((v) => {
+            options.push({ valeur: `phonon:${v.id}`, libelle: `${v.nom} · Phonon (${v.genre})` });
+          });
           piperVoices = piper.voix || [];
+          phononVoices = phonon.voix || [];
           libraryVoices = options;
           renderBooks();
         }).finally(() => { voicesLoad = null; });
@@ -2278,7 +2707,7 @@
       return section;
     }
     const form = document.createElement("div");
-    form.className = "voice-assignment-grid";
+    form.className = "voice-assignment-list";
     const selects = new Map();
     const curseurs = new Map();
     const marquerModifie = () => {
@@ -2288,11 +2717,19 @@
     book.cast.forEach((role) => {
       const genre = genreVoix(book.cast || [], role.id);
       const row = document.createElement("div");
-      row.className = `voice-assignment-row ${genre}`;
-      const name = document.createElement("span");
-      name.className = `voice-assignment-name ${genre}`;
-      name.textContent = role.nom;
+      row.className = `voice-assign-card ${genre}`;
+      const tete = document.createElement("div");
+      tete.className = "voice-assign-head";
+      const name = document.createElement("strong");
+      name.className = "voice-assign-name";
+      const symboleGenre = genre === "homme" ? "♂" : genre === "femme" ? "♀" : "·";
+      name.textContent = `${symboleGenre} ${role.nom}`;
+      const puce = document.createElement("span");
+      puce.className = `voice-assign-role ${genre}`;
+      puce.textContent = role.role === "narrateur" ? "narrateur" : (role.importance || "personnage");
+      tete.append(name, puce);
       const select = document.createElement("select");
+      select.className = "voice-assign-select";
       select.setAttribute("aria-label", `Voix de bibliothèque pour ${role.nom}`);
       const empty = document.createElement("option");
       empty.value = "";
@@ -2305,6 +2742,16 @@
         select.appendChild(option);
       });
       select.value = book.voix_assignees?.[role.id] || "";
+      // une voix associée qui n'existe plus (supprimée du cache, ancienne version)
+      // ne doit pas disparaître en silence : on la montre comme introuvable.
+      if (select.value === "" && book.voix_assignees?.[role.id]) {
+        const orpheline = document.createElement("option");
+        orpheline.value = book.voix_assignees[role.id];
+        orpheline.disabled = true;
+        orpheline.textContent = "⚠ Voix introuvable dans la bibliothèque — choisis-en une";
+        select.appendChild(orpheline);
+        select.value = book.voix_assignees[role.id];
+      }
       selects.set(role.id, select);
 
       // Pitch ♪ et vitesse » de CE rôle : une même voix peut jouer plusieurs
@@ -2370,12 +2817,15 @@
             tonalite: tonalitePourFacteur(Number(pitch.input.value)),
           };
           const piper = select.value.match(/^piper:([^:]+)(?::(\d+))?$/);
+          const phonon = select.value.match(/^phonon:([A-Za-z0-9_-]+)$/);
           const texte = role.role === "narrateur"
             ? "Bonjour. Voici la voix du narrateur de cette histoire."
             : `Bonjour ! ${role.nom} à la parole : voici ma voix dans cette histoire.`;
           const corps = piper
             ? { texte, piper_voix: piper[1], piper_locuteur: piper[2] != null ? Number(piper[2]) : 0, ...reglagesRole }
-            : { texte, reference_id: select.value, ...reglagesRole };
+            : phonon
+              ? { texte, phonon_voix: phonon[1], ...reglagesRole }
+              : { texte, reference_id: select.value, ...reglagesRole };
           const response = await fetch("/api/generer", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify(corps),
@@ -2409,7 +2859,10 @@
           test.textContent = "▶ Tester";
         }
       });
-      row.append(name, select, test, boiteReglages);
+      const bas = document.createElement("div");
+      bas.className = "voice-assign-foot";
+      bas.append(test, boiteReglages);
+      row.append(tete, select, bas);
       form.appendChild(row);
     });
     const save = document.createElement("button");
@@ -2707,6 +3160,10 @@
 
     const actions = document.createElement("div");
     actions.className = "cp-actions";
+    const actionsTitre = document.createElement("div");
+    actionsTitre.className = "cp-actions-title";
+    actionsTitre.textContent = "Étapes du chapitre";
+    actions.appendChild(actionsTitre);
     const lignesSegments = () => [...panel.querySelectorAll(".cl-structured .cl-segment-row")];
     const fichierDe = (ligne) => segmentFichier(book, chapter.num, Number(ligne.dataset.segmentIndex),
       ligne.querySelector(".cl-text")?.textContent || "", book.voix_assignees?.[ligne.dataset.speaker] || "",
@@ -2723,7 +3180,7 @@
       elements.filter(Boolean).forEach((element) => boite.appendChild(element));
       return boite;
     };
-    const ligneEtape = (numero, titre, boite) => {
+    const ligneEtape = (numero, titre, boite, { local = true } = {}) => {
       const ligne = document.createElement("div");
       ligne.className = "cp-step";
       const pastille = document.createElement("span");
@@ -2732,7 +3189,16 @@
       const nom = document.createElement("span");
       nom.className = "cp-step-name";
       nom.textContent = titre;
-      ligne.append(pastille, nom, boite);
+      const badge = document.createElement("span");
+      badge.className = `cp-step-badge ${local ? "local" : "cle"}`;
+      badge.textContent = local ? "local · gratuit" : "clé IA";
+      badge.title = local
+        ? "Tourne sur ce Mac, sans clé ni tokens"
+        : "Nécessite une clé IA dans Réglages (ou une IA locale Ollama, sans clé) — consomme des tokens";
+      const nomBoite = document.createElement("span");
+      nomBoite.className = "cp-step-title";
+      nomBoite.append(nom, badge);
+      ligne.append(pastille, nomBoite, boite);
       return ligne;
     };
     let boutonEcoute = null;
@@ -2759,7 +3225,17 @@
       [noteEcoute, noteExport].forEach((note) => { if (note) note.hidden = complet; });
     };
 
-    // ① Attribution des voix : chaque ligne reçoit son rôle.
+    // ① Découpage en phrases : local, à faire avant toute génération.
+    const decoupeStatut = statutEtape();
+    const decouper = document.createElement("button");
+    decouper.className = "pill-light";
+    decouper.type = "button";
+    decouper.textContent = "Redécouper en phrases";
+    decouper.title = "Coupe le texte phrase par phrase, sur ce Mac — les audios déjà créés du chapitre seront invalidés";
+    decouper.addEventListener("click", () => redecouperChapitre(book, chapter.num, decouper, decoupeStatut));
+    actions.appendChild(ligneEtape(1, "Découper en phrases", boiteEtape(decouper, decoupeStatut), { local: true }));
+
+    // ② Analyse des rôles : seule étape qui peut consommer des tokens.
     const analyseStatut = statutEtape();
     const relance = document.createElement("button");
     relance.className = "pill-light";
@@ -2781,7 +3257,7 @@
       details.open = true;
       details.scrollIntoView({ behavior: "smooth", block: "start" });
     });
-    const boiteAnalyse = boiteEtape(relance, reglagesBtn);
+    const boiteAnalyse = boiteEtape(relance);
     if (analyseFait) {
       const verifier = document.createElement("button");
       verifier.className = "pill-light";
@@ -2835,17 +3311,49 @@
       boiteAnalyse.append(verifier, verifierStatus);
     }
     boiteAnalyse.append(analyseStatut);
-    actions.appendChild(ligneEtape(1, "Attribution des voix", boiteAnalyse));
+    actions.appendChild(ligneEtape(2, "Analyser les rôles", boiteAnalyse, { local: false }));
 
-    // ② Découpage en phrases : à faire avant de générer.
-    const decoupeStatut = statutEtape();
-    const decouper = document.createElement("button");
-    decouper.className = "pill-light";
-    decouper.type = "button";
-    decouper.textContent = "Redécouper en phrases";
-    decouper.title = "Coupe le texte phrase par phrase — à faire avant la génération ; les audios déjà créés du chapitre seront invalidés";
-    decouper.addEventListener("click", () => redecouperChapitre(book, chapter.num, decouper, decoupeStatut));
-    actions.appendChild(ligneEtape(2, "Découpage en phrases", boiteEtape(decouper, decoupeStatut)));
+    // ③ Attribution des voix : locale et gratuite — auto par genre ou à la main.
+    const attributionStatut = statutEtape();
+    const auto = document.createElement("button");
+    auto.className = "pill-light";
+    auto.type = "button";
+    auto.textContent = "Attribuer automatiquement";
+    auto.title = "Répartit les rôles sur tes voix installées (genre d'abord, puis réutilisation) — aucun token consommé";
+    auto.disabled = !book.cast?.length;
+    auto.addEventListener("click", async () => {
+      auto.disabled = true;
+      attributionStatut.className = "chapter-status";
+      attributionStatut.textContent = "Attribution en local…";
+      try {
+        const reponse = await fetch(`/api/livres/${book.id}/attribuer`, { method: "POST" });
+        const payload = await reponse.json();
+        if (!reponse.ok) throw new Error(payload.detail || "attribution impossible");
+        attributionStatut.className = "chapter-status saved";
+        attributionStatut.textContent = `${payload.attribues} rôle(s) attribué(s)` +
+          (payload.reutilisations ? ` · ${payload.reutilisations} voix réutilisée(s)` : "") + ".";
+        notify("Voix attribuées en local.");
+        await refreshBooks();
+      } catch (error) {
+        attributionStatut.className = "chapter-status dirty";
+        attributionStatut.textContent = error.message;
+      } finally {
+        auto.disabled = false;
+      }
+    });
+    const ouvrirAttribution = document.createElement("button");
+    ouvrirAttribution.className = "pill-light";
+    ouvrirAttribution.type = "button";
+    ouvrirAttribution.textContent = "Choisir les voix à la main";
+    ouvrirAttribution.title = "Ouvre les associations du livre : chaque rôle sur une ligne, avec pitch et vitesse";
+    ouvrirAttribution.addEventListener("click", () => {
+      const details = document.querySelector(".book-voice-details");
+      if (!details) return;
+      details.open = true;
+      details.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    actions.appendChild(ligneEtape(3, "Attribuer les voix", boiteEtape(auto, ouvrirAttribution, reglagesBtn, attributionStatut), { local: true }));
+
 
     // ③ Génération audio : un échantillon, puis le chapitre entier.
     const generationStatut = statutEtape();
@@ -2899,7 +3407,7 @@
     };
     tester.addEventListener("click", () => genererLot(20));
     batch.addEventListener("click", () => genererLot(0));
-    actions.appendChild(ligneEtape(3, "Génération audio", boiteEtape(tester, batch, compteur, generationStatut)));
+    actions.appendChild(ligneEtape(4, "Générer le chapitre", boiteEtape(tester, batch, compteur, generationStatut), { local: true }));
 
     // ④ Écoute : d'abord au fil de l'eau (sans générer), puis le chapitre généré.
     const ecouteStatut = statutEtape();
@@ -2970,7 +3478,7 @@
         boutonEcoute.textContent = "Écouter le chapitre";
       }
     });
-    actions.appendChild(ligneEtape(4, "Écoute", boiteEtape(boutonLecteur, boutonDirect, boutonEcoute, noteEcoute, ecouteStatut)));
+    actions.appendChild(ligneEtape(5, "Écouter le chapitre", boiteEtape(boutonLecteur, boutonDirect, boutonEcoute, noteEcoute, ecouteStatut), { local: true }));
 
     // ⑤ Export : le WAV du chapitre, en dernier.
     const exportStatut = statutEtape();
@@ -3003,7 +3511,7 @@
       }
     });
     boiteExportOutils = boiteEtape(boutonExport, noteExport, exportStatut);
-    actions.appendChild(ligneEtape(5, "Export du chapitre", boiteExportOutils));
+    actions.appendChild(ligneEtape(6, "Exporter le chapitre", boiteExportOutils));
 
     // Raccourci : la même séquence, sans les étapes manuelles.
     const raccourciNote = document.createElement("span");
@@ -3155,15 +3663,19 @@
     if (button) { button.disabled = true; button.textContent = "…"; }
     if (status) { status.textContent = `Préparation du segment ${index}…`; status.className = "chapter-status"; }
     try {
-      // le moteur suit la voix : Piper pour une voix du catalogue (sans
-      // clonage), le moteur de clonage précédent pour un clone
+      // le moteur suit la voix : Piper/Phonon pour une voix du catalogue
+      // (sans clonage), le moteur de clonage précédent pour un clone
       const piper = referenceId.match(/^piper:([^:]+)(?::(\d+))?$/);
+      const phonon = referenceId.match(/^phonon:([A-Za-z0-9_-]+)$/);
       const reglages = reglagesVoix(book, speakerId);
       const corps = piper
         ? { texte: text, piper_voix: piper[1], piper_locuteur: piper[2] != null ? Number(piper[2]) : 0,
             vitesse: reglages.vitesse, tonalite: reglages.tonalite }
-        : { texte: text, reference_id: referenceId,
-            vitesse: reglages.vitesse, tonalite: reglages.tonalite };
+        : phonon
+          ? { texte: text, phonon_voix: phonon[1],
+              vitesse: reglages.vitesse, tonalite: reglages.tonalite }
+          : { texte: text, reference_id: referenceId,
+              vitesse: reglages.vitesse, tonalite: reglages.tonalite };
       const response = await fetch("/api/generer", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(corps),
@@ -3553,7 +4065,7 @@
   let engineLoading = false;
 
   function setEngineUI(system) {
-    const labels = { dots: "dots.tts", qwen3: "Qwen3 · 0,6B", pocket: "Pocket TTS", piper: "Piper", voxcpm2: "VoxCPM2" };
+    const labels = { dots: "dots.tts", qwen3: "Qwen3 · 0,6B", pocket: "Pocket TTS", piper: "Piper", phonon: "Phonon FR", voxcpm2: "VoxCPM2" };
     const label = labels[system.moteur] || system.moteur;
     $("modelPresence").innerHTML = `<i></i>${label}`;
     document.querySelectorAll(".engine").forEach((button) => {
@@ -3566,7 +4078,7 @@
 
   async function refreshSystem() {
     if (shuttingDown) return;
-    const labels = { dots: "dots.tts", qwen3: "Qwen3-TTS 0,6B", pocket: "Pocket TTS", piper: "Piper", voxcpm2: "VoxCPM2" };
+    const labels = { dots: "dots.tts", qwen3: "Qwen3-TTS 0,6B", pocket: "Pocket TTS", piper: "Piper", phonon: "Phonon FR", voxcpm2: "VoxCPM2" };
     try {
       const system = await (await fetch("/api/etat")).json();
       const ancienMoteur = moteurActif;
@@ -3579,6 +4091,18 @@
       }
       setPresence($("serverPresence"), "ready");
       setPresence($("modelPresence"), system.modele ? "ready" : "wait");
+      const cote = $("etatCote");
+      if (cote) {
+        const pret = Boolean(system.modele);
+        cote.textContent = pret ? `${labels[system.moteur] || system.moteur} · prêt` : "Moteur en chargement…";
+      }
+      const detail = $("etatCoteDetail");
+      if (detail) {
+        const nVoix = voices.length + piperVoices.length + phononVoices.length;
+        detail.textContent = phononTelechargement.actif
+          ? `voix Phonon ${phononTelechargement.faits}/${phononTelechargement.total}…`
+          : `v${system.version || "…"} · ${nVoix ? `${nVoix} voix` : "100 % local"}`;
+      }
       setEngineUI(system);
       if (!generating) {
         if (system.erreur) {
@@ -3587,13 +4111,15 @@
           recovery.hidden = false;
           $("erreurMoteur").textContent = `Échec du chargement : ${system.erreur}.`;
           $("installerDependance").textContent = `Installer ${labels[system.moteur] || system.moteur}`;
-          $("installerDependance").onclick = () => installerModele(system.moteur, true);
+          // l'id du modèle diffère parfois du nom du moteur (phonon → phonon-fr)
+          const modeleId = { phonon: "phonon-fr", qwen3: "qwen3-tts", pocket: "pocket-tts", piper: "piper" }[system.moteur] || system.moteur;
+          $("installerDependance").onclick = () => installerModele(modeleId, true);
           setPanelStatus("Moteur indisponible — une installation est nécessaire.");
           setTakeStatus("Le moteur n’a pas pu démarrer. Installe le composant requis puis réessaie.", "error");
         } else if (!system.modele) {
           $("recuperationMoteur").hidden = true;
           engineLoading = true;
-          const labels = { dots: "dots.tts", qwen3: "Qwen3-TTS 0,6B", pocket: "Pocket TTS", piper: "Piper", voxcpm2: "VoxCPM2" };
+          const labels = { dots: "dots.tts", qwen3: "Qwen3-TTS 0,6B", pocket: "Pocket TTS", piper: "Piper", phonon: "Phonon FR", voxcpm2: "VoxCPM2" };
           setPanelStatus(`Chargement de ${labels[system.moteur] || system.moteur}…`, true);
         } else if (engineLoading) {
           $("recuperationMoteur").hidden = true;
@@ -3619,14 +4145,19 @@
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail || "changement impossible");
       engineLoading = true;
-      const labels = { dots: "dots.tts", qwen3: "Qwen3-TTS 0,6B", pocket: "Pocket TTS", piper: "Piper", voxcpm2: "VoxCPM2" };
+      const labels = { dots: "dots.tts", qwen3: "Qwen3-TTS 0,6B", pocket: "Pocket TTS", piper: "Piper", phonon: "Phonon FR", voxcpm2: "VoxCPM2" };
       setPanelStatus(moteur === "piper"
         ? "Ouverture du catalogue de voix…"
-        : `Chargement de ${labels[moteur] || moteur}…`, true);
+        : moteur === "phonon"
+          ? "Chargement de Phonon FR (quelques secondes)…"
+          : `Chargement de ${labels[moteur] || moteur}…`, true);
       setTakeStatus(moteur === "piper"
         ? "Chargement du moteur Piper (quelques secondes)…"
-        : "Changement de moteur en cours (~1-2 min)…");
+        : moteur === "phonon"
+          ? "Chargement du moteur Phonon (quelques secondes)…"
+          : "Changement de moteur en cours (~1-2 min)…");
       if (moteur === "piper") notify("Moteur Piper — prêt en quelques secondes.");
+      else if (moteur === "phonon") notify("Moteur Phonon — prêt en quelques secondes.");
       else notify("Changement de moteur — le chargement prend une à deux minutes.");
       refreshSystem();
     } catch (error) {
@@ -3924,9 +4455,12 @@
       const reference = lecteur.book.voix_assignees?.[segment.id] || "";
       const reglages = reglagesVoix(lecteur.book, segment.id);
       const piper = reference.match(/^piper:([^:]+)(?::(\d+))?$/);
+      const phonon = reference.match(/^phonon:([A-Za-z0-9_-]+)$/);
       return piper
         ? { texte: segment.texte, piper_voix: piper[1], piper_locuteur: Number(piper[2] || 0), ...reglages }
-        : { texte: segment.texte, reference_id: reference, ...reglages };
+        : phonon
+          ? { texte: segment.texte, phonon_voix: phonon[1], ...reglages }
+          : { texte: segment.texte, reference_id: reference, ...reglages };
     });
     const response = await fetch("/api/lire", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -4071,6 +4605,7 @@
       button.addEventListener("click", () => switchEngine(button.dataset.moteur));
     });
     bindPreviewEvents();
+    bindTranscribeEvents();
   }
 
   function init() {
@@ -4079,9 +4614,10 @@
     bindEvents();
     bindBooksEvents();
     bindNavEvents();
-    appliquerVue((location.hash || "#studio").slice(1), { pousserAncre: false });
+    appliquerVue((location.hash || "#editor").slice(1), { pousserAncre: false });
     refreshVoices();
     loadPiperVoix();          // alimente aussi les associations de voix des livres
+    rafraichirHfStatut();     // token Hugging Face : compte connecté ou absent
     refreshSystem();
     refreshModeles();
     refreshBooks();

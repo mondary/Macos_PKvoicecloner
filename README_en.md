@@ -2,11 +2,11 @@
 
 [🇫🇷 FR](README.md) · [🇬🇧 EN](README_en.md)
 
-version **2026.10.101** · macOS Apple Silicon · Apache-2.0 · [Changelog](CHANGELOG.md)
+version **2026.10.102** · macOS Apple Silicon · Apache-2.0 · [Changelog](CHANGELOG.md)
 
 📱 **Android** — [download the APK](https://github.com/mondary/Macos_PKvoicecloner/releases/latest/download/PK-Reader-latest.apk) (stable link following the latest version) · 🍎 **macOS** — [DMG 2026.10.66](https://github.com/mondary/Macos_PKvoicecloner/releases/tag/v2026.10.66)
 
-🎙️ **Open source AI voice studio — 100 % local.** Your voice says any text. Powered by [VoxCPM2](https://github.com/OpenBMB/VoxCPM), [dots.tts](https://github.com/studio-dots-ai/dots.tts), [Piper](https://github.com/OHF-Voice/piper1-gpl) and [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on Apple Silicon via MPS. **No data ever leaves the machine.**
+🎙️ **Open source AI voice studio — 100 % local.** Your voice says any text. Powered by [VoxCPM2](https://github.com/OpenBMB/VoxCPM), [dots.tts](https://github.com/studio-dots-ai/dots.tts), [Piper](https://github.com/OHF-Voice/piper1-gpl), [Phonon (Gradium)](https://huggingface.co/gradium/phonon-40m-fr) and [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on Apple Silicon via MPS. **No data ever leaves the machine.**
 
 ![Voice library](store/website/screenshots/voix-reference@2x.png) ![Generation and result](store/website/screenshots/generation-resultat@2x.png)
 
@@ -66,7 +66,8 @@ The FTP-ready website is self-contained in [`store/website/`](store/website/): u
 
 - **Switchable engines** — **VoxCPM2** (MPS, fast, ~30 languages) and **dots.tts** (2B, high-fidelity 48 kHz cloning, 24 languages): one click in the studio header
 - **Ready-made Piper voices** — a catalogue of 177 voices (30+ languages) downloaded one at a time (20–80 MB), with a one-click listening preview: offline narration without cloning, including inside books where each character can mix a clone and a Piper voice
-- **Models to try** — an **Install** / **Delete** button per optional model (Qwen3-TTS 0.6B, Pocket TTS, Piper): weights land in the local cache and **Activate really loads the model** (TTS engine into memory, transcription pre-warmed in its own environment) before it becomes selectable as a generation engine
+- **Ready-made Phonon FR voices** — 15 French voices ([Gradium](https://huggingface.co/gradium/phonon-40m-fr), 24 kHz) downloaded one at a time (~0.3 MB), one-click listening preview, known gender for automatic character attribution: offline French narration without cloning. ~120 MB model to install from the Models tab (gated Hugging Face repository, CC BY-NC 4.0 license)
+- **Models to try** — an **Install** / **Delete** button per optional model (Qwen3-TTS 0.6B, Pocket TTS, Piper, Phonon FR): weights land in the local cache and **Activate really loads the model** (TTS engine into memory, transcription pre-warmed in its own environment) before it becomes selectable as a generation engine
 - **Ultimate cloning** — clip + transcript → timbre, rhythm and style preserved
 - **Voice library** — every imported or recorded clip becomes a persistent clone, reusable across sessions: list, preview, select, delete
 - **Upload or mic** — QuickTime `.m4a`, `.mp3`, `.wav`, `.webm`, or record straight in the page (guided empty state: import or record)

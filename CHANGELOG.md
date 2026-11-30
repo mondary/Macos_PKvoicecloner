@@ -1,6 +1,33 @@
 # Changelog
 Keep a Changelog — https://keepachangelog.com
 
+## [2026.10.102] - 2026-11-05
+
+### Added
+- **Parcours livre clarifié** : six étapes numérotées dans l'ordre réel du travail, chacune avec un badge **local · gratuit** ou **clé IA** — 1 Découper en phrases, 2 Analyser les rôles (seule étape payante), 3 Attribuer les voix, 4 Générer le chapitre, 5 Écouter, 6 Exporter.
+- **Boutons des étapes lisibles** : dans le rail (et en grille compacte), les boutons occupent toute la largeur, empilés, sur une seule ligne — fini le texte écrasé un mot par ligne.
+- **Chapitre en trois colonnes** : liste des chapitres · texte · rail « Étapes du chapitre » (au lieu des étapes empilées en bas) ; sous 1150 px, les étapes passent en grille compacte deux colonnes, moitié moins haute.
+- **Attribution des voix verticale** : une carte par rôle (nom, genre, importance, sélecteur pleine largeur, écoute test, pitch et vitesse) au lieu de la grille horizontale.
+- **Attribution automatique locale** : nouveau bouton « Attribuer automatiquement » (genre puis réutilisation) et nouvel endpoint `POST /api/livres/{id}/attribuer` — aucun token consommé.
+- **Panne de tokens expliquée** : quand l'analyse IA tombe à court de tokens, l'app dit que c'est la seule étape payante et propose deux suites sans clé (IA locale Ollama/LM Studio, ou attribution manuelle).
+- **Page Voix → Texte** : dépose un fichier audio (ou choisis-le), transcription locale avec le modèle actif, copie et export `.txt`, suivi du temps écoulé — nouveau `POST /api/transcrire`.
+- **Moteur Phonon FR (Gradium)** — nouveau moteur de voix prêtes à l'emploi, co-résident comme Piper : catalogue de **15 voix françaises** téléchargeables à l'unité (~0,3 Mo, Apache-2.0), extrait d'écoute en un clic, voix par personnage dans les livres et attribution automatique par genre (le catalogue porte le genre de chaque voix). Modèle ~120 Mo (dépôt Hugging Face protégé : conditions + token via « Token Hugging Face », licence CC BY-NC 4.0), sortie 24 kHz, vitesse/tonalité comme les clones. Disponible pour « Générer » et la lecture au fil de l'eau, y compris mélangé aux clones et voix Piper.
+
+### Changed
+- **Une seule navigation dans l'app macOS** : la barre latérale native (Studio / Vue d'ensemble / Réglages / « Studio personnel ») et la vue d'ensemble SwiftUI sont supprimées — la fenêtre n'est plus qu'une enveloppe pour l'interface web, qui devient l'unique source de navigation (elle sert aussi le navigateur et Android). Les réglages, mises à jour, à propos et quitter restent dans le menu de l'app (⌘,).
+- **Barre latérale repensée** : *Travailler* (Texte → Voix ⌘1, Voix → Texte ⌘2, Livres ⌘3), *Ressources* (Voix ⌘4, Moteurs ⌘5), puis Réglages (⌘,). L'app s'ouvre directement sur Texte → Voix ; la vue d'ensemble disparaît, son état utile passe dans la barre latérale (moteur prêt, version, nombre de voix, téléchargements).
+- **Moteurs** ne liste plus que les moteurs (clonage et transcription) : les catalogues de voix vivent uniquement dans **Voix**.
+- Moteur Phonon basé sur **ptts** (runtime Rust officiel de Gradium) : sans PyTorch, 15–20× le temps réel à chaud, normalisation des nombres par langue, voix du catalogue résolues par nom ou identifiant ; un dossier `data/models/phonon-40m-fr` local rend le modèle utilisable sans token.
+
+### Fixed
+- **Phonon — aperçus mélangés entre modèles** : la clé de cache des extraits d'écoute inclut désormais le checkpoint (un aperçu généré par un autre modèle n'est plus jamais resservi sous une voix).
+- **Phonon — 15 voix françaises automatiques** : le modèle installe d'office les 15 voix FR (≈4,5 Mo) — plus besoin de les télécharger une à une ; les autres langues restent à la carte.
+- **Token Hugging Face perdu au redémarrage** : le token est désormais enregistré sur disque (permissions 0600) et rechargé au lancement ; le studio affiche le compte connecté.
+- **Modèles protégés** : le message d'erreur distingue « aucun token », « token invalide » et « conditions non acceptées par ce compte », avec les liens cliquables du modèle et des tokens directement dans la carte.
+- **Onglet Modèles** : les moteurs TTS sont séparés en deux groupes explicites — « Clonage (ta voix) » et « Voix prêtes à l'emploi (sans clonage) » — avec une ligne de description par moteur.
+- **Vue d'ensemble** : panneau « Voix prêtes à l'emploi » (Phonon et Piper) avec écoute directe, catalogues et accès « Générer une prise » — plus besoin de chercher dans les Modèles.
+- **Champ token dans la carte du modèle** : collage du token et installation en un seul bouton, sans passer par les Réglages ; « 4/15 voix… » s'affiche pendant le téléchargement des voix Phonon, avec notification à la fin.
+
 ## [2026.10.101] - 2026-10-26
 
 ### Added

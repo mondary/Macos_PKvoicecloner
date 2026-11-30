@@ -34,11 +34,14 @@ class StudioContracts(unittest.TestCase):
         server.PIPER_VOIX.clear()          # une voix Piper gardée chaude ne doit pas fuir d'un test à l'autre
         server.modele = None; server.moteur_pret = None; server.erreur_modele = None
         server.moteur_actif = 'voxcpm2'; server.moteur_eteint = False; server._piper_catalogue_cache = None
+        self._jeton = os.environ.pop('HF_TOKEN', None)   # jamais le vrai token de la machine
         self.client = TestClient(server.app)
 
     def tearDown(self):
         self.client.close()
         for p in reversed(self.patches): p.stop()
+        if self._jeton:
+            os.environ['HF_TOKEN'] = self._jeton
         self.tmp.cleanup()
 
     def test_etat_exposes_running_version(self):
@@ -211,7 +214,8 @@ class StudioContracts(unittest.TestCase):
 
     def test_model_catalogue_install_rename_delete(self):
         models = self.client.get('/api/modeles').json()['modeles']
-        self.assertEqual(len(models), 8)
+        self.assertEqual(len(models), 9)   # + phonon-fr (voix prêtes à l'emploi)
+        self.assertIn('phonon-fr', {m['id'] for m in models})
         self.assertTrue(all(not m['installe'] for m in models))
         for model in models:
             mid = model['id']
@@ -300,6 +304,37 @@ class StudioContracts(unittest.TestCase):
         server.jobs['busy'] = {'etat': 'generation'}
         self.assertEqual(self.client.delete('/api/modeles/pocket-tts').status_code, 409)
         self.assertEqual(self.client.post('/api/moteur', json={'moteur': 'dots'}).status_code, 409)
+
+    def test_hf_token_is_persisted_across_restarts(self):
+        """Le token doit survivre à un redémarrage du studio (fichier 0600)."""
+        faux_hf = types.ModuleType('huggingface_hub')
+
+        class _Api:
+            def __init__(self, token=None):
+                self.token = token
+
+            def whoami(self):
+                if not self.token:
+                    raise RuntimeError('no token')
+                return {'name': 'testeur'}
+
+        faux_hf.HfApi = _Api
+        with tempfile.TemporaryDirectory() as tmp:
+            jeton = Path(tmp) / 'hf_token'
+            with patch.object(server, 'TOKEN_FILE', jeton), \
+                 patch.dict(sys.modules, {'huggingface_hub': faux_hf}):
+                os.environ.pop('HF_TOKEN', None)
+                reponse = self.client.post('/api/hf/token', json={'token': 'hf_abc123'})
+                self.assertTrue(reponse.json()['configure'])
+                self.assertTrue(reponse.json()['valide'])
+                self.assertEqual(jeton.read_text().strip(), 'hf_abc123')
+                self.assertEqual(jeton.stat().st_mode & 0o777, 0o600)
+                etat = self.client.get('/api/hf/token').json()
+                self.assertEqual(etat['compte'], 'testeur')
+                # retrait explicite → fichier supprimé, environnement nettoyé
+                self.client.post('/api/hf/token', json={'token': ''})
+                self.assertFalse(jeton.exists())
+                self.assertNotIn('HF_TOKEN', os.environ)
 
     def test_gated_failure_returns_actionable_help(self):
         """Un modèle protégé doit renvoyer un message pas à pas + un flag aide=gated."""
@@ -507,6 +542,233 @@ class PiperContracts(unittest.TestCase):
         # la synthèse a reçu la forme normalisée, pas la notation imprimée
         self.assertIn('Louis seize', capturé['texte'])
         self.assertIn('mille sept cent quatre-vingt-neuf', capturé['texte'])
+
+
+class LivreAttributionContracts(unittest.TestCase):
+    """Étape 3 du parcours livre : attribution locale, sans IA ni token."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.livres = self.root / "livres"
+        self.patches = [patch.object(server, "LIVRES", self.livres),
+                        patch.object(server, "VOIX", self.root / "voix"),
+                        patch.object(server, "SORTIES", self.root),
+                        patch.object(server, "APERCUS", self.root / "apercus")]
+        for p in self.patches:
+            p.start()
+        for d in (self.livres, self.root / "voix", self.root / "apercus"):
+            d.mkdir(parents=True, exist_ok=True)
+        server.jobs.clear()
+        self.client = TestClient(server.app)
+        self.projet = {
+            "id": "abc123def456", "titre": "Test", "cast": [
+                {"id": "narrateur", "nom": "Narrateur", "role": "narrateur", "genre": "femme", "importance": "principal"},
+                {"id": "marc", "nom": "Marc", "role": "personnage", "genre": "homme", "importance": "principal"},
+            ],
+            "voix_assignees": {},
+            "chapitres": [{"num": 1, "titre": "Un", "mots": 3, "analyse": "faite"}],
+        }
+        (self.livres / "abc123def456").mkdir(parents=True, exist_ok=True)
+        server.livres._ecrire_projet(self.livres, "abc123def456", self.projet)
+
+    def tearDown(self):
+        self.client.close()
+        for p in reversed(self.patches):
+            p.stop()
+        self.tmp.cleanup()
+
+    def test_attribution_locale_sans_ia(self):
+        with patch.object(server, "liste_voix", return_value={"voix": []}), \
+             patch.object(server, "_piper_voix_installees", return_value={}), \
+             patch.object(server, "_phonon_voix_installees", return_value={}), \
+             patch.object(server, "_phonon_catalogue", return_value=[]):
+            reponse = self.client.post("/api/livres/abc123def456/attribuer")
+        self.assertEqual(reponse.status_code, 200, reponse.text)
+        self.assertEqual(reponse.json()["attribues"], 0)     # aucune voix installée : rien à attribuer
+        # sans rôle analysé, l'étape refuse proprement au lieu d'inventer
+        self.projet["cast"] = []
+        server.livres._ecrire_projet(self.livres, "abc123def456", self.projet)
+        self.assertEqual(self.client.post("/api/livres/abc123def456/attribuer").status_code, 409)
+
+    def test_attribution_locale_repartit_les_roles(self):
+        voix = {"id": "clone-f", "nom": "Narratrice"}
+        with patch.object(server, "liste_voix", return_value={"voix": [voix]}), \
+             patch.object(server, "_piper_voix_installees", return_value={}), \
+             patch.object(server, "_phonon_voix_installees", return_value={}), \
+             patch.object(server, "_phonon_catalogue", return_value=[]):
+            reponse = self.client.post("/api/livres/abc123def456/attribuer")
+        self.assertEqual(reponse.status_code, 200, reponse.text)
+        self.assertGreaterEqual(reponse.json()["attribues"], 1)
+        projet = server.livres.lire(self.livres, "abc123def456")
+        self.assertTrue(projet["voix_assignees"])
+
+
+class PhononContracts(unittest.TestCase):
+    """Voix Phonon (Gradium) : catalogue, installation, aperçu, génération."""
+
+    CATALOGUE = [
+        {'voice_id': 'Marius0123456789', 'name': 'Marius', 'language': 'fr', 'locale': 'fr-fr',
+         'gender': 'male', 'age': 'Adult', 'description': 'Un voix masculine française.'},
+        {'voice_id': 'Solene0123456789', 'name': 'Solène', 'language': 'fr', 'locale': 'fr-fr',
+         'gender': 'female', 'age': 'Young', 'description': 'Une voix féminine française.'},
+        {'voice_id': 'Easton0123456789', 'name': 'Easton', 'language': 'en', 'locale': 'en-us',
+         'gender': 'male', 'age': 'Adult', 'description': 'An English voice.'},
+    ]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / 'apercus').mkdir()
+        self.patches = [patch.object(server, 'SORTIES', self.root),
+                        patch.object(server, 'APERCUS', self.root / 'apercus'),
+                        patch.object(server, '_cache_modele', lambda repo: self.root / repo.replace('/', '--')),
+                        patch.object(server, '_phonon_catalogue', return_value=self.CATALOGUE),
+                        patch.object(server, '_phonon_voix_installees', side_effect=self._scan)]
+        for p in self.patches:
+            p.start()
+        server.voix_courante.clear(); server.jobs.clear(); server.installations.clear()
+        server.PHONON_VOIX.clear()
+        server.modele = None; server.moteur_pret = None; server.erreur_modele = None
+        server.moteur_actif = 'phonon'; server.moteur_eteint = False
+        self.client = TestClient(server.app)
+
+    def tearDown(self):
+        self.client.close()
+        for p in reversed(self.patches):
+            p.stop()
+        server.moteur_actif = 'voxcpm2'
+        self.tmp.cleanup()
+
+    def _scan(self):
+        cache = self.root / 'gradium--phonon-voices' / 'snapshots'
+        installes = {}
+        if not cache.is_dir():
+            return installes
+        for st in cache.rglob('voices/*.safetensors'):
+            if st.resolve().is_file():
+                vid = st.name[:-len('.safetensors')]
+                installes[vid] = {'safetensors': str(st), 'taille_mo': round(st.stat().st_size / 1e6, 1)}
+        return installes
+
+    def _simuler_voix(self, vid='Marius0123456789'):
+        """Crée le fichier de latents d'une voix dans le cache HF simulé."""
+        chemin = self.root / 'gradium--phonon-voices' / 'snapshots' / 'abc123' / 'voices'
+        chemin.mkdir(parents=True, exist_ok=True)
+        (chemin / f'{vid}.safetensors').write_bytes(b'x' * 256_136)
+        return chemin
+
+    def test_catalogue_filtres_et_etat(self):
+        payload = self.client.get('/api/phonon/catalogue').json()
+        self.assertEqual(payload['total'], 3)
+        self.assertEqual(payload['installees'], 0)
+        self.assertEqual(self.client.get('/api/phonon/catalogue?langue=fr').json()['total'], 2)
+        self.assertEqual(self.client.get('/api/phonon/catalogue?q=marius').json()['total'], 1)
+        # le français d'abord, avec le genre du catalogue (pas de devinette)
+        voix = payload['voix']
+        self.assertTrue(all(v['langue'].startswith('fr') for v in voix[:2]))
+        self.assertEqual({v['nom']: v['genre'] for v in voix},
+                         {'Marius': 'homme', 'Solène': 'femme', 'Easton': 'homme'})
+
+    def test_installation_puis_suppression_voix(self):
+        self._simuler_voix()
+        with patch.object(server.threading, 'Thread') as thread:
+            payload = self.client.post('/api/phonon/voix/Marius0123456789/installer').json()
+            thread.return_value.start.assert_not_called()      # déjà complète
+        self.assertTrue(payload['installe'])
+        self.assertEqual(self.client.post('/api/phonon/voix/Inconnu0123456789/installer').status_code, 404)
+        self.assertEqual(self.client.post('/api/phonon/voix/pas-un-id/installer').status_code, 404)
+        voix = self.client.get('/api/phonon/voix').json()['voix']
+        self.assertEqual([v['id'] for v in voix], ['Marius0123456789'])
+        self.assertEqual(voix[0]['genre'], 'homme')
+        catalogue = self.client.get('/api/phonon/catalogue').json()
+        self.assertEqual(catalogue['installees'], 1)
+        self.assertEqual(self.client.delete('/api/phonon/voix/Marius0123456789').status_code, 200)
+        self.assertEqual(self.client.get('/api/phonon/voix').json()['voix'], [])
+        self.assertEqual(self.client.delete('/api/phonon/voix/Marius0123456789').status_code, 404)
+
+    def test_apercu_synthese_puis_cache(self):
+        appels = []
+
+        def faux_synthese(texte, vid):
+            appels.append({'texte': texte, 'vid': vid})
+            return np.zeros(24000, dtype=np.float32), 24000
+
+        self.assertEqual(self.client.get('/api/phonon/apercu/pas-un-id').status_code, 404)
+        self.assertEqual(self.client.get('/api/phonon/apercu/Marius0123456789').status_code, 404)
+        self._simuler_voix()
+        with patch.object(server, '_synthese_phonon', faux_synthese):
+            reponse = self.client.get('/api/phonon/apercu/Marius0123456789')
+            self.assertEqual(reponse.status_code, 200, reponse.text)
+            self.assertTrue(reponse.content.startswith(b'RIFF'))
+            self.assertIn('Bonjour', appels[0]['texte'])
+            encore = self.client.get('/api/phonon/apercu/Marius0123456789')
+            self.assertEqual(encore.status_code, 200)
+            self.assertEqual(len(appels), 1)                     # servi du cache
+        # la suppression de la voix emporte ses extraits
+        self._simuler_voix()
+        self.client.delete('/api/phonon/voix/Marius0123456789')
+        self.assertEqual(list(server.APERCUS.glob('phonon-Marius0123456789-*.wav')), [])
+
+    def test_apercu_cache_is_per_checkpoint(self):
+        """Un extrait produit par un autre checkpoint n'est jamais resservi."""
+        self._simuler_voix()
+        appels = []
+
+        def faux_synthese(texte, vid):
+            appels.append(1)
+            return np.zeros(2400, dtype=np.float32), 24000
+
+        with patch.object(server, '_synthese_phonon', faux_synthese):
+            self.assertEqual(self.client.get('/api/phonon/apercu/Marius0123456789').status_code, 200)
+            self.assertEqual(self.client.get('/api/phonon/apercu/Marius0123456789').status_code, 200)
+            self.assertEqual(len(appels), 1)          # second appel : cache
+            with patch.object(server, 'PHONON_MODELE', 'gradium/phonon-autre-modele'):
+                self.assertEqual(self.client.get('/api/phonon/apercu/Marius0123456789').status_code, 200)
+            self.assertEqual(len(appels), 2)          # autre checkpoint ⇒ nouvelle synthèse
+        self.assertEqual(len(list(server.APERCUS.glob('phonon-Marius0123456789-*.wav'))), 2)
+
+    def test_generation_valide_la_voix_et_normalise(self):
+        self.assertEqual(self.client.post('/api/generer', json={'texte': 'Bonjour'}).status_code, 400)
+        self.assertEqual(self.client.post('/api/generer', json={
+            'texte': 'Bonjour', 'phonon_voix': 'Inconnu0123456789'}).status_code, 400)
+        self._simuler_voix()
+        server.moteur_pret = 'phonon'
+        server.modele = {'voix': {}}
+        capture = {}
+
+        def faux_synthese(texte, vid):
+            capture['texte'] = texte
+            capture['vid'] = vid
+            return np.zeros(24000, dtype=np.float32), 24000
+
+        # le patch reste actif pendant la synthèse : elle tourne dans son fil
+        with patch.object(server, '_synthese_phonon', faux_synthese):
+            response = self.client.post('/api/generer', json={
+                'texte': 'Louis XVI promulgua 1789 lois.', 'vitesse': 1.2,
+                'phonon_voix': 'Marius0123456789'})
+            self.assertEqual(response.status_code, 200, response.text)
+            job = response.json()['job']
+            for _ in range(200):
+                etat = self.client.get(f'/api/job/{job}').json()
+                if etat.get('etat') in ('pret', 'erreur'):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(etat['etat'], 'pret', etat)
+        self.assertEqual(capture['vid'], 'Marius0123456789')
+        self.assertIn('mille sept cent quatre-vingt-neuf', capture['texte'])
+        # extinction = rien ne génère, même pas une voix Phonon
+        server.moteur_eteint = True
+        self.assertEqual(self.client.post('/api/generer', json={
+            'texte': 'Bonjour', 'phonon_voix': 'Marius0123456789'}).status_code, 409)
+
+    def test_candidats_incluent_phonon_avec_genre(self):
+        self._simuler_voix('Solene0123456789')
+        with patch.object(server, 'liste_voix', return_value={'voix': []}), \
+             patch.object(server, '_piper_voix_installees', return_value={}):
+            candidats = server._candidats_voix()
+        self.assertIn({'ref': 'phonon:Solene0123456789', 'nom': 'Solène · Phonon',
+                       'genre': 'femme', 'famille': 'phonon'}, candidats)
 
 
 class LiveReadContracts(PiperContracts):

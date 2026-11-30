@@ -289,7 +289,12 @@ body.book-focus .books-head,body.book-focus .book-drop{display:none!important}
 .settings-card .ia-fields input:not([type=checkbox]){width:100%;box-sizing:border-box}
 .settings-card .ia-actions{flex-wrap:wrap}
 .about-links a{text-decoration:none;display:inline-flex;align-items:center}
-.models-category{display:flex;align-items:flex-start;gap:9px;margin:20px 0 6px;padding-top:14px;border-top:1px solid var(--line)}.models-category:first-child{margin-top:0;padding-top:0;border:0}.models-category-icon{display:grid;place-items:center;width:24px;height:24px;flex:none;border:1px solid var(--line-2);border-radius:7px;background:var(--soft);color:var(--ink)}.models-category-icon svg{width:13px;height:13px}.models-category-textes strong{display:block;font-size:11px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:var(--ink)}.models-category-textes small{display:block;margin-top:2px;font-size:11px;color:var(--muted);line-height:1.45}.model-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0}.model-item-piper{flex-wrap:wrap}.model-voix{display:flex;flex-wrap:wrap;align-items:center;gap:10px;width:100%;margin:2px 0 6px;padding:8px 10px;border:1px dashed var(--line-2);border-radius:8px;background:#fcfcfb}.model-voix-puce{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2)}.model-voix-puce .play{width:26px;height:26px}.model-voix-vide{font-size:12px;color:var(--muted)}
+.models-category{display:flex;align-items:flex-start;gap:9px;margin:20px 0 6px;padding-top:14px;border-top:1px solid var(--line)}.models-category:first-child{margin-top:0;padding-top:0;border:0}.models-category-icon{display:grid;place-items:center;width:24px;height:24px;flex:none;border:1px solid var(--line-2);border-radius:7px;background:var(--soft);color:var(--ink)}.models-category-icon svg{width:13px;height:13px}.models-category-textes strong{display:block;font-size:11px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:var(--ink)}.models-sous-categorie{font-size:10.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:12px 0 2px;padding-left:2px;display:flex;align-items:center;gap:7px}.models-sous-categorie::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--coral,#d97757);flex:none}
+.overview-voice-chips{display:flex;flex-wrap:wrap;gap:6px 10px;margin:2px 0 6px}.overview-voice-chips .model-voix-puce{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink-2)}
+.model-titres{display:flex;flex-direction:column;gap:1px;min-width:0}
+.model-titres a{font-size:12.5px;color:var(--ink);text-decoration:none;overflow:hidden;text-overflow:ellipsis}
+.model-resume{font-size:11px;color:var(--muted);line-height:1.4}
+.models-category-textes small{display:block;margin-top:2px;font-size:11px;color:var(--muted);line-height:1.45}.model-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0}.model-item-piper{flex-wrap:wrap}.model-voix{display:flex;flex-wrap:wrap;align-items:center;gap:10px;width:100%;margin:2px 0 6px;padding:8px 10px;border:1px dashed var(--line-2);border-radius:8px;background:#fcfcfb}.model-voix-puce{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2)}.model-voix-puce .play{width:26px;height:26px}.model-voix-vide{font-size:12px;color:var(--muted)}
 .play.loading svg{opacity:.25}.play.playing{color:var(--coral-deep);border-color:var(--coral)}.piper-row .play{width:28px;height:28px;margin-left:0}.catalog-row .play{width:30px;height:30px;margin-left:0;flex:none}.model-voix-puce .play{margin-left:0}
 .automatiser-btn{border-color:var(--coral);color:var(--coral-deep)}.automatiser-btn:hover:not(:disabled){background:var(--coral-tint)}
 .model-actions{display:flex;gap:6px;align-items:center;flex:none}
@@ -428,3 +433,84 @@ body.book-focus .books-head,body.book-focus .book-drop{display:none!important}
 .reader-overlay.focus .reader-jumps,.reader-overlay.focus .reader-state{display:none}
 .reader-overlay.focus .reader-body{padding-bottom:110px}
 @media(max-width:700px){.reader-body{padding:22px 16px 130px}.reader-jumps{grid-template-columns:repeat(4,1fr);gap:4px}.reader-jumps button{font-size:10px}.reader-transport button{width:52px}}
+.transcribe-panel{margin:22px 0 0;padding:22px;border:1px solid var(--line);border-radius:12px;background:var(--white)}
+.transcribe-zone{display:flex;flex-direction:column;align-items:center;gap:10px;padding:34px 18px;margin:14px 0;border:1.5px dashed var(--line-2);border-radius:10px;text-align:center;transition:border-color .18s,background .18s}
+.transcribe-zone.survol{border-color:var(--coral,#d97757);background:var(--wash)}
+.transcribe-zone small{color:var(--muted);font-size:11.5px}
+.transcribe-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 10px}
+.transcribe-modele{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.transcribe-modele select{padding:6px 9px;border:1px solid var(--line-2);border-radius:6px;background:var(--white);color:var(--ink);font-size:12px}
+#transcribeResultat{width:100%;border:1px solid var(--line-2);border-radius:8px;padding:12px;font:13px/1.6 var(--text,inherit);background:var(--white);color:var(--ink);resize:vertical}
+.dashboard-nav a kbd{margin-left:auto;font:11px/1 ui-monospace,monospace;color:var(--muted);opacity:.7}
+
+/* Attribution des voix : une carte verticale par rôle (lisible, pas horizontale) */
+.voice-assignment-list{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.voice-assign-card{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--white)}
+.voice-assign-card.femme{border-left:3px solid #d97757}
+.voice-assign-card.homme{border-left:3px solid #3b6db4}
+.voice-assign-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.voice-assign-name{font-size:14px;font-weight:650;color:var(--ink)}
+.voice-assign-role{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);border:1px solid var(--line-2);border-radius:20px;padding:2px 8px}
+.voice-assign-select{width:100%;padding:8px 10px;border:1px solid var(--line-2);border-radius:7px;background:var(--white);color:var(--ink);font-size:13px}
+.voice-assign-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cp-step-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cp-step-badge{font-size:9.5px;text-transform:uppercase;letter-spacing:.08em;border-radius:20px;padding:2px 7px;border:1px solid var(--line-2);color:var(--muted)}
+.cp-step-badge.local{color:#1f7a4d;border-color:#bfe3d2;background:#f2faf6}
+.cp-step-badge.cle{color:#8a4b12;border-color:#eed7bd;background:#fdf7f0}
+
+/* Chapitre en trois colonnes (large) : liste · texte · étapes.
+   Les étapes quittent le bas de l'écran et deviennent un rail à droite. */
+@media(min-width:1150px){
+  .book-workspace{grid-template-columns:minmax(210px,236px) minmax(0,1fr);gap:10px}
+  .book-reader .chapter-panel{
+    grid-template-columns:minmax(0,1fr) minmax(300px,336px);
+    grid-template-rows:auto minmax(0,1fr);
+    grid-template-areas:"head head" "corps actions";
+    column-gap:14px;
+  }
+  .book-reader .cp-head{grid-area:head}
+  .book-reader .cp-corps{grid-area:corps;min-height:0;overflow:auto;padding-right:4px}
+  .book-reader .cp-actions{
+    grid-area:actions;min-height:0;overflow:auto;
+    border-top:0;border-left:1px solid var(--soft);padding:0 0 0 14px;
+  }
+  .book-reader .cp-step{grid-template-columns:22px minmax(0,1fr);align-items:start;padding:8px 0}
+  .book-reader .cp-step-tools{gap:6px}
+  .cp-actions-title{font:600 10px/1.4 var(--sans);letter-spacing:.09em;text-transform:uppercase;
+    color:var(--muted);padding-bottom:6px;border-bottom:1px solid var(--soft);margin-bottom:2px}
+  .bp-head{padding-bottom:10px}
+  .bp-head .book-cover{width:64px;height:96px}
+}
+
+/* Fenêtre plus étroite : les étapes restent sous le texte mais en grille
+   compacte deux colonnes — moitié de la hauteur d'avant. */
+@media(max-width:1149px){
+  .book-reader .cp-actions{display:grid;grid-template-columns:1fr 1fr;column-gap:18px;align-content:start}
+  .book-reader .cp-actions-title{grid-column:1/-1}
+  .book-reader .cp-step{border-top:1px solid var(--soft);padding:6px 0}
+  .book-reader .cp-step-note{display:none}
+  .book-reader .cp-step-tools{gap:5px}
+}
+
+/* Rail d'étapes : boutons pleine largeur, empilés — plus de texte écrasé
+   un mot par ligne quand la colonne est étroite. */
+.book-reader .cp-step-tools{display:flex;flex-direction:column;align-items:stretch;gap:6px;width:100%}
+.book-reader .cp-step-tools > button,
+.book-reader .cp-step-tools > a.pill-light,
+.book-reader .cp-step-tools > a.pill-dark{
+  width:100%;display:inline-flex;align-items:center;justify-content:center;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  min-height:30px;padding:6px 10px;font-size:11.5px;
+}
+.book-reader .cp-step-tools > .chapter-status{width:100%;white-space:normal;line-height:1.35}
+.book-reader .cp-step-tools > .cp-step-count,
+.book-reader .cp-step-tools > .cp-step-note{width:100%}
+.book-reader .cp-step-title{min-width:0}
+.book-reader .cp-step-name{overflow-wrap:anywhere}
+.book-reader .cp-step{padding:9px 0;row-gap:8px}
+
+/* Placement explicite dans la grille de l'étape : pastille | titre / outils.
+   Sans ça, les outils retombaient dans la colonne de 22 px (texte vertical). */
+.book-reader .cp-step > .cp-step-num{grid-column:1;grid-row:1}
+.book-reader .cp-step > .cp-step-title{grid-column:2;grid-row:1;min-width:0}
+.book-reader .cp-step > .cp-step-tools{grid-column:2;grid-row:2;min-width:0}

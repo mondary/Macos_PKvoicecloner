@@ -23,84 +23,27 @@ struct ContentView: View {
     @State private var renameValue = ""
     @State private var deletePath: String?
     @State private var deleteName = ""
-    @State private var section = "Studio"
-    @State private var settingsSection: PKSettingsSection = .general
-    private let sections = [("Studio", "rectangle.on.rectangle"), ("Vue d’ensemble", "square.grid.2x2")]
+
 
     var body: some View {
-        Group {
-        if section == "Réglages" {
-            SettingsWindowView(studio: studio, onBack: { section = "Vue d’ensemble" }, initialSection: settingsSection, requestID: windows.request.id)
-                .frame(minWidth: 980, minHeight: 650)
-        } else {
-        HStack(spacing: 0) {
-            sidebar
-            Rectangle().fill(Dashboard.line).frame(width: 1)
-            if section == "Studio" {
-                VStack(spacing: 0) {
-                    studioBar
-                    Rectangle().fill(Dashboard.line).frame(height: 1)
-                    if studio.state == nil {
-                        ScrollView { VStack(alignment: .leading, spacing: 20) { heading; welcome }.padding(28) }
-                    } else {
-                        WebStudioWindow(url: studio.baseURL)
-                    }
-                }
+        VStack(spacing: 0) {
+            studioBar
+            Rectangle().fill(Dashboard.line).frame(height: 1)
+            if studio.state == nil {
+                ScrollView { VStack(alignment: .leading, spacing: 20) { welcome }.padding(28) }
             } else {
-            VStack(spacing: 0) {
-                topbar
-                Rectangle().fill(Dashboard.line).frame(height: 1)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        heading
-                        if let error = studio.error ?? studio.state?.erreur {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Label(error, systemImage: "exclamationmark.triangle").textSelection(.enabled)
-                                HStack {
-                                    Button("Voir le journal") { studio.openLog() }
-                                    if let engine = studio.state?.moteur,
-                                       let model = studio.models.first(where: { $0.moteur == engine }) {
-                                        Button(model.installe ? "Activer \(model.label)" : "Installer \(model.label)",
-                                               systemImage: model.installe ? "power" : "arrow.down.circle") { Task { await studio.install(model) } }
-                                            .buttonStyle(.borderedProminent)
-                                            .tint(model.installe ? Dashboard.activer : Dashboard.installer)
-                                    }
-                                    if studio.error != nil { Button("Masquer") { studio.error = nil } }
-                                }
-                            }.font(.system(size: 12)).foregroundStyle(.red).padding(14).frame(maxWidth: .infinity, alignment: .leading).dashboardPanel()
-                        }
-                        if studio.busy { ProgressView("Opération en cours…").font(.caption) }
-                        if let engine = studio.loadingEngine {
-                            loadingDrawer(engine: engine)
-                        }
-                        if section == "Vue d’ensemble" {
-                            overview
-                } else if studio.state == nil {
-                            welcome
-                        }
-                        HStack(alignment: .center, spacing: 6) {
-                            Image(systemName: "lock.fill")
-                            Text("AUCUN AUDIO ENVOYÉ DANS LE CLOUD")
-                        }.font(.system(size: 9, design: .monospaced)).foregroundStyle(Dashboard.muted).padding(.top, 4)
-                    }.padding(28).frame(maxWidth: 1360)
-                }
-            }
+                WebStudioWindow(url: studio.baseURL, route: windows.routeWeb,
+                                routeAppliquee: { windows.routeWeb = nil })
             }
         }
+        .frame(minWidth: 980, minHeight: 650)
         .background(.white).foregroundStyle(Dashboard.ink)
-        .frame(minWidth: 920, minHeight: 650)
         .preferredColorScheme(.light)
-        }
-        }
         .onAppear {
             let action = openWindow
             windows.openStudioWindow = { action(id: StudioWindowCoordinator.sceneID) }
         }
         .task { await studio.boot() }
-        .onReceive(windows.$request) { request in
-            settingsSection = request.settingsSection ?? .general
-            section = request.settingsSection == nil ? "Studio" : "Réglages"
-        }
         .sheet(isPresented: Binding(get: { renamePath != nil }, set: { if !$0 { renamePath = nil } })) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Renommer").font(.headline)
@@ -125,46 +68,7 @@ struct ContentView: View {
         } message: { Text("Les fichiers locaux correspondants seront supprimés.") }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Text("pk").font(.system(size: 13, weight: .bold)).frame(width: 28, height: 28)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Dashboard.ink, lineWidth: 1.5))
-                Text("Voice Studio").font(.system(size: 17, weight: .semibold))
-            }.padding(.horizontal, 12).padding(.top, 25).padding(.bottom, 36)
-            Text("Espace de travail").font(.system(size: 11)).foregroundStyle(Dashboard.muted).padding(.horizontal, 12).padding(.bottom, 10)
-            ForEach(sections, id: \.0) { item in
-                Button { section = item.0 } label: {
-                    HStack(spacing: 11) {
-                        Image(systemName: item.1).frame(width: 16).foregroundStyle(Dashboard.muted)
-                        Text(item.0).font(.system(size: 12, weight: section == item.0 ? .semibold : .regular))
-                        Spacer()
-                    }.padding(.horizontal, 12).padding(.vertical, 10)
-                        .background(section == item.0 ? Dashboard.soft : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }.buttonStyle(.plain).padding(.bottom, 3)
-            }
-            Spacer()
-            Button { section = "Réglages" } label: {
-                HStack(spacing: 11) {
-                    Image(systemName: "gearshape").frame(width: 16).foregroundStyle(Dashboard.muted)
-                    Text("Réglages").font(.system(size: 12, weight: section == "Réglages" ? .semibold : .regular))
-                    Spacer()
-                }.padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(section == "Réglages" ? Dashboard.soft : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Ouvrir les réglages")
-            Divider().padding(.vertical, 12)
-            HStack(spacing: 10) {
-                Text("PK").font(.system(size: 10)).foregroundStyle(.white).frame(width: 30, height: 30).background(Dashboard.ink).clipShape(Circle())
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Studio personnel").font(.system(size: 12, weight: .medium))
-                    Text("Sur ce Mac · 100 % local").font(.system(size: 10)).foregroundStyle(Dashboard.muted)
-                }
-            }.padding(.horizontal, 10).padding(.bottom, 20)
-        }.padding(.horizontal, 12).frame(width: 220)
-    }
+
 
     /// En-tête du studio embarqué : versions, état du serveur, fenêtre détachée.
     private var studioBar: some View {
@@ -195,40 +99,7 @@ struct ContentView: View {
         }.font(.system(size: 11)).padding(.horizontal, 20).frame(height: 60)
     }
 
-    private var topbar: some View {
-        HStack(spacing: 12) {
-            Text("Espace de travail").foregroundStyle(Dashboard.muted)
-            Text("/").foregroundStyle(Dashboard.muted)
-            Text(section)
-            Spacer()
-            HStack(spacing: 4) {
-                Text("APP \(studio.appVersion)").foregroundStyle(studio.ecartVersion == nil ? Dashboard.muted : .orange)
-                Text("·").foregroundStyle(Dashboard.muted)
-                Text("SERVEUR \(studio.state?.version ?? "—")")
-                    .foregroundStyle(studio.ecartVersion == nil ? Dashboard.muted : .orange)
-            }
-            .font(.system(size: 9, design: .monospaced))
-            .lineLimit(1)
-            .help(studio.ecartVersion == nil
-                ? "Versions de l’app et du serveur local."
-                : "Versions différentes : APP \(studio.appVersion) · SERVEUR \(studio.ecartVersion ?? "—"). Reconstruis l’app pour les synchroniser.")
-            Circle().fill(studio.state == nil ? Dashboard.muted : Color.green).frame(width: 6, height: 6)
-            Text(studio.message).foregroundStyle(Dashboard.muted).lineLimit(1)
-            Button("Aller au studio", systemImage: "waveform") { section = "Studio" }
-                .buttonStyle(.bordered)
-                .disabled(studio.state == nil)
-                .help("Le studio complet — voix, texte, livres et modèles — est dans la fenêtre principale.")
-            if studio.state == nil {
-                Button(studio.powerBusy ? "Patiente…" : "Démarrer", systemImage: "power") { Task { await studio.toggle() } }
-                    .buttonStyle(.borderedProminent).tint(Dashboard.ink)
-                    .disabled(studio.powerBusy || studio.busy || studio.generating || studio.recording)
-            } else {
-                Button(studio.powerBusy ? "Patiente…" : "Éteindre", systemImage: "power") { Task { await studio.toggle() } }
-                    .buttonStyle(.bordered).tint(Dashboard.ink)
-                    .disabled(studio.powerBusy || studio.busy || studio.generating || studio.recording)
-            }
-        }.font(.system(size: 11)).padding(.horizontal, 28).frame(height: 60)
-    }
+
 
     /// Écran d'accueil quand le serveur local est éteint : rien n'est utilisable,
     /// alors on l'explique et on propose un démarrage impossible à manquer.
@@ -251,7 +122,7 @@ struct ContentView: View {
 
     private func loadingDrawer(engine: String) -> some View {
         let label = ["voxcpm2": "VoxCPM2", "dots": "dots.tts", "qwen3": "Qwen3-TTS", "pocket": "Pocket TTS",
-                     "piper": "Piper", "whisper": "Whisper large-v3", "parakeet-redux": "Parakeet Redux",
+                     "piper": "Piper", "phonon": "Phonon FR", "whisper": "Whisper large-v3", "parakeet-redux": "Parakeet Redux",
                      "laya": "Laya"][engine] ?? engine
         return HStack(alignment: .top, spacing: 12) {
             ProgressView().controlSize(.small)
@@ -268,35 +139,9 @@ struct ContentView: View {
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Dashboard.line, lineWidth: 1))
     }
 
-    private var heading: some View {
-        HStack(alignment: .bottom, spacing: 24) {
-            VStack(alignment: .leading, spacing: 7) {
-                Text("TON ESPACE DE CRÉATION").font(.system(size: 9, design: .monospaced)).tracking(1.5).foregroundStyle(Dashboard.muted)
-                Text(section == "Vue d’ensemble" ? "Le studio vocal." : section).font(.system(size: 27, weight: .semibold)).tracking(-0.8)
-                Text("Tes voix, tes mots. Crée un nouvel audio, entièrement sur ce Mac.").font(.system(size: 12)).foregroundStyle(Dashboard.muted)
-            }
-            Spacer(minLength: 24)
-            VStack(alignment: .trailing, spacing: 7) {
-                Button("Aller au studio", systemImage: "waveform") { section = "Studio" }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Dashboard.ink)
-                    .controlSize(.large)
-                    .disabled(studio.state == nil)
-                    .help(studio.state == nil
-                        ? "Démarre le studio pour ouvrir l’atelier : voix, texte, livres et modèles."
-                        : "L’atelier complet — voix, texte, livres et modèles — dans la fenêtre principale.")
-                Text("Voix, texte, livres et modèles").font(.system(size: 10)).foregroundStyle(Dashboard.muted)
-            }
-        }.padding(.bottom, 6)
-    }
 
-    private var overview: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            stats
-            diagnostics
-            models
-        }
-    }
+
+
 
     private var stats: some View {
         HStack(spacing: 0) {
@@ -711,6 +556,9 @@ struct ContentView: View {
 @MainActor
 private struct WebStudioWindow: NSViewRepresentable {
     let url: URL
+    /// Page demandée par un menu macOS (#settings…) — appliquée puis effacée.
+    var route: String? = nil
+    var routeAppliquee: () -> Void = {}
 
     func makeNSView(context: Context) -> WKWebView {
         let view = StudioWebView(url: url)
@@ -718,7 +566,12 @@ private struct WebStudioWindow: NSViewRepresentable {
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
-        (view as? StudioWebView)?.naviguer(vers: url)
+        guard let web = view as? StudioWebView else { return }
+        web.naviguer(vers: url)
+        if let route {
+            web.ouvrir(route: route)
+            DispatchQueue.main.async { routeAppliquee() }
+        }
     }
 }
 
@@ -750,6 +603,11 @@ private final class StudioWebView: WKWebView, WKNavigationDelegate {
         var requete = URLRequest(url: cible)
         requete.cachePolicy = .reloadIgnoringLocalCacheData
         load(requete)
+    }
+
+    /// Ouvre une page de l'interface web (#settings, #editor…) sans recharger.
+    func ouvrir(route: String) {
+        evaluateJavaScript("location.hash = '#\(route)'")
     }
 
     /// Navigation demandée par la fenêtre (lien direct vers un livre, retour à
@@ -1167,15 +1025,15 @@ private extension View {
     }
 
     @objc func showSettingsFromMenuBar() {
-        windows.present(settingsSection: .general)
+        windows.present(route: "settings")
     }
 
     @objc func showAboutFromMenuBar() {
-        windows.present(settingsSection: .about)
+        windows.present(route: "settings")
     }
 
     @objc func checkForUpdatesFromMenuBar() {
-        windows.present(settingsSection: .about, checkForUpdates: true)
+        windows.present(route: "settings", checkForUpdates: true)
     }
 
     @objc private func openKoFi() {

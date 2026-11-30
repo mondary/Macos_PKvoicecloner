@@ -349,23 +349,29 @@
 
 <div class="dashboard-shell">
 <aside class="sidebar">
-  <a class="sidebar-brand" href="#studio"><span class="brand-square">pk</span>Voice Studio</a>
-  <div class="section-label">Espace de travail</div>
+  <a class="sidebar-brand" href="#editor"><span class="brand-square">pk</span>Voice Studio</a>
+  <div class="section-label">Travailler</div>
   <nav class="dashboard-nav" aria-label="Navigation du studio">
-    <a href="#studio" data-vue="studio" aria-current="page"><span aria-hidden="true">▦</span>Vue d’ensemble</a>
-    <a href="#voices" data-vue="voices"><span aria-hidden="true">◉</span>Bibliothèque de voix</a>
-    <a href="#editor" data-vue="editor"><span aria-hidden="true">≋</span>Texte vers voix</a>
-    <a href="#books" data-vue="books"><span aria-hidden="true">▤</span>Livres</a>
-    <a href="#models" data-vue="models"><span aria-hidden="true">□</span>Modèles</a>
+    <a href="#editor" data-vue="editor"><span aria-hidden="true">≋</span>Texte → Voix<kbd>⌘1</kbd></a>
+    <a href="#transcrire" data-vue="transcrire"><span aria-hidden="true">◍</span>Voix → Texte<kbd>⌘2</kbd></a>
+    <a href="#books" data-vue="books"><span aria-hidden="true">▤</span>Livres<kbd>⌘3</kbd></a>
+  </nav>
+  <div class="section-label">Ressources</div>
+  <nav class="dashboard-nav" aria-label="Ressources">
+    <a href="#voices" data-vue="voices"><span aria-hidden="true">◉</span>Voix<kbd>⌘4</kbd></a>
+    <a href="#models" data-vue="models"><span aria-hidden="true">□</span>Moteurs<kbd>⌘5</kbd></a>
   </nav>
   <nav class="dashboard-nav sidebar-settings" aria-label="Réglages du studio">
-    <a href="#settings" data-vue="settings"><span aria-hidden="true">⚙</span>Réglages</a>
+    <a href="#settings" data-vue="settings"><span aria-hidden="true">⚙</span>Réglages<kbd>⌘,</kbd></a>
   </nav>
-  <div class="sidebar-bottom"><span class="local-avatar">PK</span><div><strong>Studio personnel</strong><small>Sur ce Mac · 100 % local</small></div></div>
+  <div class="sidebar-bottom" id="sidebarBottom">
+    <span class="local-avatar">PK</span>
+    <div><strong id="etatCote">Moteur…</strong><small id="etatCoteDetail">100 % local</small></div>
+  </div>
 </aside>
 <div class="dashboard-main">
 <header class="site-header">
-  <div class="breadcrumbs">Espace de travail <span>/</span> <strong>Vue d’ensemble</strong></div>
+  <div class="breadcrumbs"><strong>Texte → Voix</strong></div>
   <div class="top-actions">
     <span class="chip version-chip" title="Version du serveur de ce studio web" aria-label="Version du studio web">v<span id="version">…</span></span>
     <span class="chip presence" id="serverPresence"><i></i>Studio local</span>
@@ -377,40 +383,11 @@
 </header>
 
 <main id="studio">
-  <section class="hero" aria-labelledby="titre-studio">
-    <div><div class="eyebrow">Ton espace de création</div><h1 id="titre-studio">Le studio vocal.</h1>
-    <p class="hero-copy">Tes voix, tes mots. Crée un nouvel audio, entièrement sur ce Mac.</p></div>
-    <a class="new-take" href="#editor" data-vue="editor">+ Nouvelle prise</a>
-  </section>
-  <section class="dashboard-stats" aria-label="Le studio en un regard">
-    <article><span>Voix</span><strong id="statVoix">—</strong><small>dans ta bibliothèque</small></article>
-    <article><span>Modèles installés</span><strong id="statModeles">—</strong><small>disponibles sur ce Mac</small></article>
-    <article><span>Livres</span><strong id="statLivres">—</strong><small>EPUB préparés</small></article>
-    <article><span>Prises générées</span><strong id="statPrises">—</strong><small>dans le studio</small></article>
-  </section>
-  <section class="overview-activity" id="overviewActivity" aria-label="Activité récente">
-    <div class="activity-panel">
-      <div class="demo-heading">
-        <strong>Derniers livres</strong>
-        <span id="overviewBooksSub">Tes EPUB importés et leur progression</span>
-      </div>
-      <div class="activity-actions"><a href="#books" data-vue="books">Tous les livres →</a></div>
-      <div id="overviewBooks"></div>
-    </div>
-    <div class="activity-panel">
-      <div class="demo-heading">
-        <strong>Dernières prises</strong>
-        <span id="overviewTakesSub">Audio générés par tes voix</span>
-      </div>
-      <div class="activity-actions"><a href="#editor" data-vue="editor">Tout voir →</a></div>
-      <div id="overviewTakes"></div>
-    </div>
-  </section>
   <section class="demo-panel" aria-label="Studio texte vers voix">
     <div class="demo-top">
       <div class="demo-heading">
         <strong>Texte → Voix</strong>
-        <span id="demoSub">Choisis une voix — clone ou Piper —, écris à droite, génère la prise</span>
+        <span id="demoSub">Choisis une voix — clone, Piper ou Phonon —, écris à droite, génère la prise</span>
       </div>
       <div class="engines" role="group" aria-label="Moteur de synthèse">
         <button class="engine active" type="button" data-moteur="voxcpm2" aria-pressed="true" title="Rapide, MPS, ~30 langues">VoxCPM2</button>
@@ -418,6 +395,7 @@
         <button class="engine" type="button" data-moteur="qwen3" aria-pressed="false" title="Qwen3-TTS 0,6B — clonage vocal multilingue, ~2–3 Go">Qwen3 · 0,6B</button>
         <button class="engine" type="button" data-moteur="pocket" title="Pocket TTS (Kyutai) — clonage vocal léger français, ~0,4 Go">Pocket</button>
         <button class="engine" type="button" data-moteur="piper" title="Piper — voix prêtes à l'emploi sans clonage, catalogue téléchargeable (20–80 Mo la voix)">Piper</button>
+        <button class="engine" type="button" data-moteur="phonon" title="Phonon FR — 15 voix françaises prêtes à l'emploi (Gradium), sans clonage, ~120 Mo + 0,3 Mo par voix">Phonon</button>
       </div>
     </div>
 
@@ -497,6 +475,28 @@
       </div>
     </div>
     <div id="prisesList"></div>
+  </section>
+  <section class="transcribe-panel" id="transcrire" aria-label="Voix vers texte" hidden>
+    <div class="demo-heading">
+      <strong>Voix → Texte</strong>
+      <span>Dépose un audio ou choisis un fichier — la transcription tourne sur ce Mac</span>
+    </div>
+    <div class="transcribe-zone" id="transcrireZone">
+      <input type="file" id="transcribeFichier" accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg" hidden>
+      <button class="new-take" id="transcribeChoisir" type="button">Choisir un audio…</button>
+      <small>ou dépose le fichier ici · mp3, m4a, wav, webm · 200 Mo max</small>
+    </div>
+    <div class="transcribe-bar">
+      <label class="transcribe-modele">Modèle
+        <select id="transcribeModele" aria-label="Modèle de transcription"></select>
+      </label>
+      <span class="chapter-status" id="transcribeStatut" aria-live="polite"></span>
+      <div class="ia-actions">
+        <button class="pill-light" id="transcribeCopier" type="button" disabled>Copier</button>
+        <button class="pill-light" id="transcribeTelecharger" type="button" disabled>Télécharger .txt</button>
+      </div>
+    </div>
+    <textarea id="transcribeResultat" rows="16" spellcheck="false" placeholder="Le texte transcrit apparaîtra ici…"></textarea>
   </section>
   <section class="books-panel" id="books" aria-label="Bibliothèque de livres">
     <div class="books-head">
@@ -596,7 +596,7 @@
 
 </div></div>
 
-<div class="catalog-overlay" id="catalogOverlay" hidden role="dialog" aria-modal="true" aria-label="Catalogue de voix Piper"></div>
+<div class="catalog-overlay" id="catalogOverlay" hidden role="dialog" aria-modal="true" aria-label="Catalogue de voix"></div>
 
 <section class="reader-overlay" id="lecteur" hidden aria-label="Mode lecteur"></section>
 

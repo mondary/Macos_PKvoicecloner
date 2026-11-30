@@ -86,6 +86,16 @@ VOIX = PROJET / "data" / "voix"
 LIVRES = PROJET / "data" / "livres"
 FICHIER_IA = PROJET / "data" / "ia.json"
 PID_FILE = PROJET / "data" / "run" / "serveur.pid"
+# Le token HF est persisté (0600) : sans ça, chaque redémarrage du studio
+# l'effaçait et les modèles protégés redemandaient un token déjà fourni.
+TOKEN_FILE = PROJET / "data" / "hf_token"
+if TOKEN_FILE.is_file() and not os.environ.get("HF_TOKEN"):
+    try:
+        _jeton = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if _jeton.startswith("hf_"):
+            os.environ["HF_TOKEN"] = _jeton
+    except OSError:
+        pass
 APERCUS = PROJET / "data" / "apercus"        # extraits d'écoute des voix (Piper)
 for _d in (SORTIES, VOIX, LIVRES, APERCUS, PID_FILE.parent):
     _d.mkdir(parents=True, exist_ok=True)
@@ -119,6 +129,16 @@ MOTEUR_LABELS = {"voxcpm2": "VoxCPM2", "dots": "dots.tts"}
 PIPER_REPO = "rhasspy/piper-voices"
 PIPER_ID_VALIDE = re.compile(r"^[a-z]{2}_[A-Z]{2}-[A-Za-z0-9_]+-(?:x_low|low|medium|high)$")
 _piper_catalogue_cache: dict | None = None
+# ------------------------------------------------------------------ Phonon TTS
+# Gradium Phonon : voix françaises « prêtes à l'emploi » (sans clonage), moteur
+# léger ~120 Mo co-résident. Chaque voix = latents 512-dim (~0,3 Mo, Apache-2.0)
+# du dépôt gradium/phonon-voices. Le moteur gradium/phonon-40m-fr est GATED
+# (CC BY-NC 4.0) : conditions à accepter + token HF — le flux existant
+# « Token Hugging Face » du studio le gère (voir _installer_modele).
+PHONON_MODELE = "gradium/phonon-40m-fr"
+PHONON_VOIX_REPO = "gradium/phonon-voices"
+PHONON_ID_VALIDE = re.compile(r"^[A-Za-z0-9_-]{8,24}$")
+PHONON_VOIX: dict[str, object] = {}   # voix résidentes : elles vivent À CÔTÉ
 # Modèles optionnels : paquets pip (nom pip, nom d'import) + dépôt de poids HF.
 MODELES_TELECHARGEABLES = {
     "qwen3-tts": {
@@ -146,6 +166,21 @@ MODELES_TELECHARGEABLES = {
         # (voir /api/piper/voix/{id}/installer).
         "sans_poids": True,
     },
+    "phonon-fr": {
+        "repo": PHONON_MODELE,
+        "moteur": "phonon",
+        "label": "Phonon FR (15 voix)",
+        "taille": "moteur léger ~120 Mo · voix à la carte (~0,3 Mo)",
+        # runtime Rust ptts : ni PyTorch ni transformers, 15–20× le temps réel,
+        # normalisation par langue et voix du catalogue résolues à la demande.
+        "paquets": (("ptts", "ptts"),),
+        # les voix vivent dans un autre dépôt (phonon-voices) : jamais de
+        # snapshot complet, chaque voix s'installe individuellement.
+        "voix_repo": PHONON_VOIX_REPO,
+        # le dépôt contient aussi des GGUF (llama.cpp) : inutiles ici, on ne
+        # tire que les poids dont ptts a besoin (~120 Mo).
+        "instantane_motifs": ("*.safetensors", "*.json", "*.jinja", "tokenizer.model"),
+    },
 }
 MODELES_ASR = {
     "whisper-large-v3": {"repo": "Systran/faster-whisper-large-v3", "moteur": "whisper", "label": "Whisper large-v3", "taille": "~3 Go", "categorie": "transcription", "paquets": (("faster-whisper", "faster_whisper"),)},
@@ -159,6 +194,18 @@ MOTEURS_CEUR = (  # catalogue des moteurs principaux
      "paquets": (("voxcpm", "voxcpm"),)},
     {"id": "dots", "moteur": "dots", "repo": "dots-studio/dots.tts-mf-2steps", "label": "dots.tts", "taille": "~4 Go"},
 )
+# Une ligne par moteur : à quoi il sert, pour que la liste des Modèles soit lisible.
+RESUMES_MOTEURS = {
+    "voxcpm2": "Clonage rapide · 30 langues",
+    "dots": "Clonage haute fidélité 48 kHz",
+    "qwen3": "Clonage compact 0,6B",
+    "pocket": "Clonage très léger (Kyutai)",
+    "piper": "177 voix prêtes · 30+ langues",
+    "phonon": "15 voix françaises (Gradium)",
+    "whisper": "Transcription de référence",
+    "parakeet-redux": "Transcription rapide",
+    "laya": "Analyse des dialogues",
+}
 # dépôts que l'app sait réellement charger (pour marquer la recherche HF)
 REPOS_SUPPORTES = {m["repo"]: m["moteur"] for m in MOTEURS_CEUR}
 REPOS_SUPPORTES.update({m["repo"]: m["moteur"] for m in MODELES_TELECHARGEABLES.values()})
@@ -252,11 +299,21 @@ def charger_piper():
     return {"voix": {}}          # id voix -> PiperVoice chargée
 
 
+def charger_phonon():
+    """Moteur Phonon : voix françaises prêtes à l'emploi, sans clonage.
+
+    Le modèle (~120 Mo) vit À CÔTÉ du moteur de clonage, comme les voix
+    Piper : le « chargement du moteur » monte ses poids une fois pour toutes."""
+    _moteur_phonon()             # lève une erreur claire si non installé
+    return {"voix": {}}          # les voix (latents) vivent à côté, comme Piper
+
+
 MOTEUR_LABELS["qwen3"] = "Qwen3-TTS 0,6B"
 MOTEUR_LABELS["pocket"] = "Pocket TTS"
 MOTEUR_LABELS["piper"] = "Piper"
+MOTEUR_LABELS["phonon"] = "Phonon FR"
 CHARGEURS = {"voxcpm2": charger_voxcpm, "dots": charger_dots, "qwen3": charger_qwen,
-             "pocket": charger_pocket, "piper": charger_piper}
+             "pocket": charger_pocket, "piper": charger_piper, "phonon": charger_phonon}
 verrou_chargement = threading.Lock()
 
 
@@ -499,10 +556,12 @@ def _piper_voix_installees() -> dict[str, dict]:
 def _est_installe(repo: str) -> bool:
     """Vrai si les poids sont en cache : au moins un blob complet > 50 Mo.
     ponytail: heuristique taille — tous ces modèles TTS dépassent 100 Mo de poids.
-    Piper fait exception : le dépôt est un catalogue mutualisé, « installé »
-    signifie « au moins une voix complète téléchargée »."""
+    Piper et Phonon font exception : leur dépôt de voix est un catalogue
+    mutualisé, « installé » signifie « au moins une voix complète téléchargée »."""
     if repo == PIPER_REPO:
         return bool(_piper_voix_installees())
+    if repo == PHONON_VOIX_REPO:
+        return bool(_phonon_voix_installees())
     blobs = _cache_modele(repo) / "blobs"
     try:
         return any(
@@ -533,6 +592,10 @@ def _item_modele(mid: str, moteur: str, repo: str, label: str, taille: str, core
         "taille": taille,
         "core": core,
         "categorie": categorie,
+        # rôle produit : clonage (à partir de ta voix) vs voix prêtes à l'emploi
+        "role": "voix_pretes" if moteur in ("piper", "phonon")
+                else "clonage" if categorie == "tts" else categorie,
+        "resume": RESUMES_MOTEURS.get(moteur, ""),
         "installe": _est_installe(repo),
         "label": _alias_modeles().get(mid) or label,
     }
@@ -611,9 +674,33 @@ def hf_token(req: dict = Body(...)):
         raise HTTPException(400, "Un token Hugging Face commence par hf_.")
     if token:
         os.environ["HF_TOKEN"] = token
+        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        TOKEN_FILE.write_text(token + "\n", encoding="utf-8")
+        TOKEN_FILE.chmod(0o600)
     else:
         os.environ.pop("HF_TOKEN", None)
-    return {"ok": True, "configure": bool(token)}
+        TOKEN_FILE.unlink(missing_ok=True)
+    return {"ok": True, **_etat_token_hf()}
+
+
+def _etat_token_hf() -> dict:
+    """État du token HF : enregistré ? valide ? à quel compte appartient-il ?"""
+    token = os.environ.get("HF_TOKEN") or None
+    compte = ""
+    valide = False
+    if token:
+        try:
+            from huggingface_hub import HfApi
+            compte = HfApi(token=token).whoami().get("name") or ""
+            valide = bool(compte)
+        except Exception:  # noqa: BLE001 — token refusé, réseau coupé…
+            valide = False
+    return {"configure": bool(token), "valide": valide, "compte": compte}
+
+
+@app.get("/api/hf/token")
+def etat_token_hf():
+    return _etat_token_hf()
 
 
 # ------------------------------------------------------------------ voix Piper
@@ -786,6 +873,252 @@ def piper_apercu(vid: str, locuteur: int = 0):
     return FileResponse(cible, media_type="audio/wav")
 
 
+# ------------------------------------------------------------------ voix Phonon
+# Gradium Phonon (gradium/phonon-40m-fr, ~120 Mo) : voix françaises
+# prêtes à l'emploi, sans clonage, co-résidentes comme les voix Piper.
+# Chaque voix est un petit fichier de latents (~0,3 Mo, Apache-2.0) du dépôt
+# gradium/phonon-voices ; le moteur, lui, est un dépôt gated (CC BY-NC 4.0)
+# qui demande token + conditions acceptées — le flux « Token Hugging Face »
+# du studio le gère déjà (voir _installer_modele).
+
+_phonon_moteur: tuple | None = None      # (processor, modele, périphérique)
+verrou_phonon = threading.Lock()
+_phonon_catalogue_cache: list | None = None
+
+
+def _modele_phonon_source() -> str:
+    """Chemin local si les fichiers du modèle sont déjà là, sinon le dépôt HF.
+
+    Le dossier local (data/models/phonon-40m-fr) rend le moteur utilisable
+    sans token : ptts lit config.json + poids comme n'importe quel modèle."""
+    dossier = PROJET / "data" / "models" / "phonon-40m-fr"
+    if (dossier / "config.json").is_file():
+        return str(dossier)
+    return f"hf://{PHONON_MODELE}"
+
+
+def _moteur_phonon():
+    """Runtime ptts (Rust, sans PyTorch) résident pour les voix Phonon.
+
+    Chargé une fois, réutilisé ensuite : 15–20× le temps réel au chaud,
+    normalisation des nombres/symboles par langue incluse, voix du catalogue
+    résolues à la demande par nom ou par identifiant."""
+    global _phonon_moteur
+    if _phonon_moteur is not None:
+        return _phonon_moteur
+    source = _modele_phonon_source()
+    if source.startswith("hf://") and not _est_installe(PHONON_MODELE):
+        raise RuntimeError("modèle Phonon FR non installé — onglet Modèles → Phonon FR → Installer")
+    with verrou_phonon:
+        if _phonon_moteur is None:
+            import ptts
+
+            _phonon_moteur = ptts.TTS(source, lang="fr")
+            print(f">> moteur Phonon ptts prêt ({source}).", flush=True)
+    return _phonon_moteur
+
+
+def _liberer_phonon():
+    """Décharge le moteur Phonon résident (suppression du modèle, test)."""
+    global _phonon_moteur
+    with verrou_phonon:
+        _phonon_moteur = None
+        PHONON_VOIX.clear()
+    gc.collect()
+
+
+def _synthese_phonon(texte: str, vid: str) -> tuple:
+    """Un texte en audio Phonon 24 kHz : texte + voix → (wav float32, sample_rate).
+
+    `vid` est un identifiant du catalogue gradium/phonon-voices : ptts le
+    résout (nom ou identifiant) et ne télécharge que cette voix."""
+    tts = _moteur_phonon()
+    try:
+        pcm = tts.synth(texte, voice=vid)
+    except Exception:  # noqa: BLE001 — voix inconnue de ptts : voix du checkpoint
+        pcm = tts.synth(texte)
+    return pcm, tts.sample_rate
+
+
+def _phonon_catalogue() -> list[dict]:
+    """Catalogue officiel des voix Phonon (voices.jsonl, cache HF partagé)."""
+    global _phonon_catalogue_cache
+    if _phonon_catalogue_cache is not None:
+        return _phonon_catalogue_cache
+    from huggingface_hub import hf_hub_download
+
+    chemin = hf_hub_download(PHONON_VOIX_REPO, "voices.jsonl",
+                             token=os.environ.get("HF_TOKEN") or None)
+    _phonon_catalogue_cache = [json.loads(ligne) for ligne in
+                               Path(chemin).read_text(encoding="utf-8").splitlines() if ligne.strip()]
+    return _phonon_catalogue_cache
+
+
+_PHONON_LANGUES = {"fr": "Français", "en": "English", "de": "Deutsch",
+                   "es": "Español", "pt": "Português"}
+
+
+def _phonon_voix_installees() -> dict[str, dict]:
+    """Voix Phonon complètes du cache HF : id -> {safetensors, taille_mo}."""
+    racine = _cache_modele(PHONON_VOIX_REPO) / "snapshots"
+    if not racine.is_dir():
+        return {}
+    installes: dict[str, dict] = {}
+    for st in racine.rglob("voices/*.safetensors"):
+        if not st.resolve().is_file():
+            continue          # blob .incomplete : pas une voix installée
+        vid = st.name[: -len(".safetensors")]
+        try:
+            taille = st.stat().st_size
+        except OSError:
+            continue
+        installes[vid] = {"safetensors": str(st), "taille_mo": round(taille / 1_000_000, 1)}
+    return installes
+
+
+def _meta_phonon(vid: str) -> dict:
+    return next((v for v in _phonon_catalogue() if v.get("voice_id") == vid), {})
+
+
+@app.get("/api/phonon/catalogue")
+def phonon_catalogue(q: str = "", langue: str = "", seulement_installees: bool = False):
+    """Catalogue des voix Phonon (102 voix, 5 langues, 15 françaises)."""
+    try:
+        catalogue = _phonon_catalogue()
+    except Exception as e:  # noqa: BLE001 — réseau/HF indisponible : liste vide + raison
+        return {"voix": [], "erreur": str(e)[:200]}
+    installes = _phonon_voix_installees()
+    q = q.strip().lower()
+    langue = langue.strip().lower().replace("_", "-")
+    voix = []
+    for meta in catalogue:
+        if langue and langue not in (meta.get("language", ""), meta.get("locale", "")):
+            continue
+        if seulement_installees and meta.get("voice_id") not in installes:
+            continue
+        nom = meta.get("name", meta["voice_id"])
+        if q and q not in f"{nom} {meta.get('description', '')} {meta.get('language', '')}".lower():
+            continue
+        voix.append({
+            "id": meta["voice_id"],
+            "nom": nom,
+            "langue": meta.get("locale", meta.get("language", "")).replace("-", "_"),
+            "langue_nom": _PHONON_LANGUES.get(meta.get("language", ""), meta.get("language", "")),
+            "genre": {"female": "femme", "male": "homme"}.get(meta.get("gender", ""), "inconnu"),
+            "age": meta.get("age", ""),
+            "description": meta.get("description", ""),
+            "taille_mo": 0.3,
+            "telechargee": meta["voice_id"] in installes,
+        })
+    voix.sort(key=lambda v: (not v["langue"].startswith("fr"), v["langue"], v["nom"]))
+    return {"voix": voix, "total": len(voix), "installees": len(installes)}
+
+
+@app.get("/api/phonon/voix")
+def phonon_voix():
+    """Voix Phonon téléchargées sur ce Mac (métadonnées du catalogue)."""
+    try:
+        catalogue = {v.get("voice_id"): v for v in _phonon_catalogue()}
+    except Exception:  # noqa: BLE001 — hors ligne : métadonnées minimales
+        catalogue = {}
+    voix = []
+    for vid, info in sorted(_phonon_voix_installees().items()):
+        meta = catalogue.get(vid, {})
+        voix.append({
+            "id": vid,
+            "nom": meta.get("name", vid),
+            "langue": meta.get("locale", meta.get("language", "")).replace("-", "_"),
+            "langue_nom": _PHONON_LANGUES.get(meta.get("language", ""), meta.get("language", "")),
+            "genre": {"female": "femme", "male": "homme"}.get(meta.get("gender", ""), "inconnu"),
+            "age": meta.get("age", ""),
+            "description": meta.get("description", ""),
+            "taille_mo": info["taille_mo"],
+        })
+    return {"voix": voix, "moteur": "phonon" if moteur_pret == "phonon" else moteur_actif,
+            "telechargement": dict(PHONON_DL)}
+
+
+def _installer_voix_phonon(vid: str):
+    cle = f"phonon:{vid}"
+    try:
+        if not _meta_phonon(vid):
+            raise RuntimeError("voix Phonon inconnue")
+        from huggingface_hub import hf_hub_download
+
+        hf_hub_download(PHONON_VOIX_REPO, f"voices/{vid}.safetensors",
+                        token=os.environ.get("HF_TOKEN") or None)
+        installations[cle] = {"etat": "pret"}
+        print(f">> voix Phonon {vid} installée.", flush=True)
+    except Exception as e:  # noqa: BLE001 — remonté au client via le catalogue
+        installations[cle] = {"etat": "erreur", "erreur": str(e)[:300]}
+
+
+@app.post("/api/phonon/voix/{vid}/installer", status_code=202)
+def installer_voix_phonon(vid: str):
+    if not PHONON_ID_VALIDE.fullmatch(vid):
+        raise HTTPException(404, "voix Phonon inconnue")
+    try:
+        connue = bool(_meta_phonon(vid))
+    except Exception as e:  # noqa: BLE001 — catalogue injoignable
+        raise HTTPException(503, f"catalogue indisponible : {str(e)[:150]}")
+    if not connue:
+        raise HTTPException(404, "voix Phonon inconnue")
+    if vid in _phonon_voix_installees():
+        return {"ok": True, "installe": True}
+    cle = f"phonon:{vid}"
+    if installations.get(cle, {}).get("etat") != "en_cours":
+        installations[cle] = {"etat": "en_cours"}
+        threading.Thread(target=_installer_voix_phonon, args=(vid,), daemon=True).start()
+    return {"ok": True, "etat": "en_cours"}
+
+
+@app.delete("/api/phonon/voix/{vid}")
+def supprimer_voix_phonon(vid: str):
+    """Supprime UNE voix Phonon du cache HF (blob + entrée de snapshot)."""
+    if any(j.get("etat") in ("attente", "chargement", "generation") for j in jobs.values()):
+        raise HTTPException(409, "génération en cours : attends sa fin avant de supprimer")
+    installes = _phonon_voix_installees()
+    if vid not in installes:
+        raise HTTPException(404, "voix Phonon introuvable dans le cache")
+    PHONON_VOIX.pop(vid, None)
+    chemin = Path(installes[vid]["safetensors"])
+    blob = chemin.resolve()
+    chemin.unlink(missing_ok=True)
+    if blob.is_file() and blob.parent.name == "blobs":
+        blob.unlink()
+    for parent in (chemin.parent, chemin.parent.parent):
+        try:
+            parent.rmdir()          # ne retire que les dossiers devenus vides
+        except OSError:
+            break
+    installations.pop(f"phonon:{vid}", None)
+    for apercu in APERCUS.glob(f"phonon-{vid}-*.wav"):   # les extraits suivent la voix
+        apercu.unlink(missing_ok=True)
+    return {"ok": True, "supprime": vid}
+
+
+@app.get("/api/phonon/apercu/{vid}")
+def phonon_apercu(vid: str):
+    """Extrait d'écoute d'une voix Phonon (~1 s après montage du moteur)."""
+    if not PHONON_ID_VALIDE.fullmatch(vid):
+        raise HTTPException(404, "voix Phonon inconnue")
+    if vid not in _phonon_voix_installees():
+        raise HTTPException(404, "télécharge d'abord cette voix depuis le catalogue")
+    phrase = _APERCUS_PHRASES["fr"]
+    # la clé inclut le checkpoint : un aperçu produit par un autre modèle
+    # (test, ancienne version) ne doit JAMAIS être resservi sous cette voix.
+    empreinte = hashlib.sha1(f"{PHONON_MODELE}|phonon|{vid}|{phrase}".encode()).hexdigest()[:10]
+    cible = APERCUS / f"phonon-{vid}-{empreinte}.wav"
+    if not cible.is_file():
+        with _apercu_verrou:
+            if not cible.is_file():
+                try:
+                    wav, sample_rate = _synthese_phonon(phrase, vid)
+                except RuntimeError as e:
+                    raise HTTPException(409, str(e)[:300])
+                sf.write(cible, wav, sample_rate, subtype="PCM_16")
+    return FileResponse(cible, media_type="audio/wav")
+
 # --------------------------------------------------- attribution automatique
 
 # Genre deviné des voix Piper : les noms de locuteurs français sont parlants.
@@ -805,10 +1138,11 @@ def _genre_piper(voix_id: str, locuteur: str = "") -> str:
 
 
 def _candidats_voix() -> list[dict]:
-    """Voix disponibles pour l'attribution automatique : clones puis Piper.
+    """Voix disponibles pour l'attribution automatique : clones, Piper, Phonon.
 
     Une voix Piper multi-locuteurs devient un candidat par locuteur, avec le
-    genre deviné d'après son nom (jessica → femme, pierre → homme)."""
+    genre deviné d'après son nom (jessica → femme, pierre → homme). Le
+    catalogue Phonon porte le genre de chaque voix : pas de devinette."""
     candidats = [{"ref": v["id"], "nom": v.get("nom") or v["id"], "genre": "inconnu", "famille": "clone"}
                  for v in liste_voix()["voix"]]
     for vid, info in sorted(_piper_voix_installees().items()):
@@ -825,6 +1159,15 @@ def _candidats_voix() -> list[dict]:
         else:
             candidats.append({"ref": f"piper:{vid}", "nom": base,
                               "genre": _genre_piper(vid), "famille": "piper"})
+    try:
+        catalogue_phonon = {v["voice_id"]: v for v in _phonon_catalogue()}
+    except Exception:  # noqa: BLE001 — catalogue injoignable : genre inconnu
+        catalogue_phonon = {}
+    for vid in sorted(_phonon_voix_installees()):
+        meta = catalogue_phonon.get(vid, {})
+        candidats.append({"ref": f"phonon:{vid}", "nom": f"{meta.get('name', vid)} · Phonon",
+                          "genre": {"female": "femme", "male": "homme"}.get(meta.get("gender", ""), "inconnu"),
+                          "famille": "phonon"})
     return candidats
 
 
@@ -900,6 +1243,116 @@ def _modele_catalogue(modele_id: str):
             or next((m for m in MOTEURS_CEUR if m["id"] == modele_id), None))
 
 
+def _diagnostic_gated(repo: str, erreur: str) -> dict:
+    """Explique précisément ce qui bloque l’accès à un dépôt protégé.
+
+    Distingue : pas de token · token invalide · conditions non acceptées par
+    ce compte · accès autorisé mais téléchargement en échec. Les liens sont
+    renvoyés pour être rendus cliquables dans l’app."""
+    token = os.environ.get("HF_TOKEN") or None
+    compte = ""
+    acces = None
+    try:
+        from huggingface_hub import HfApi
+
+        api = HfApi(token=token)
+        if token:
+            try:
+                compte = api.whoami().get("name") or ""
+            except Exception:  # noqa: BLE001 — token invalide/expiré
+                compte = ""
+            if compte:
+                try:
+                    api.model_info(repo)
+                    acces = True
+                except Exception:  # noqa: BLE001 — conditions non acceptées par ce compte
+                    acces = False
+    except Exception:  # noqa: BLE001 — hors ligne : diagnostic minimal
+        pass
+    if not token:
+        msg = ("Ce modèle est protégé sur Hugging Face : aucun token n’est enregistré. "
+               "Ouvre la page du modèle et clique « Agree and access repository », crée un token "
+               "Read, colle-le dans « Token Hugging Face » (ci-dessus), enregistre, puis reclique Installer.")
+    elif not compte:
+        msg = ("Le token Hugging Face enregistré n’est pas valide ou a expiré. "
+               "Crée un token Read, colle-le dans « Token Hugging Face », puis reclique Installer.")
+    elif acces is False:
+        msg = (f"Ton token est bien enregistré (compte {compte}), mais ce compte n’a pas encore "
+               "accepté les conditions du modèle : ouvre la page du dépôt, clique "
+               "« Agree and access repository » avec ce même compte, puis reclique Installer.")
+    elif acces:
+        msg = (f"Token enregistré (compte {compte}) et accès au modèle autorisé, "
+               f"mais le téléchargement a échoué : {erreur[:200]}")
+    else:
+        msg = ("Token enregistré, mais l’accès au modèle n’a pas pu être vérifié (réseau ?). "
+               "Accepte les conditions sur la page du dépôt, puis réessaie.")
+    lien_modele = f"https://huggingface.co/{repo}"
+    lien_token = "https://huggingface.co/settings/tokens"
+    # les URL restent aussi dans le texte : les notifications de l'app ne sont
+    # pas cliquables, seul le guide de la carte Modèles rend des liens.
+    msg = f"{msg} · Page du modèle : {lien_modele} · Tokens : {lien_token}"
+    return {"erreur": msg[:700], "aide": "gated", "compte_hf": compte,
+            "lien_modele": lien_modele, "lien_token": lien_token}
+
+
+# Suivi du téléchargement des voix FR : l'app affiche « 4/15 voix… »
+PHONON_DL: dict[str, object] = {"actif": False, "faits": 0, "total": 0}
+
+
+def _installer_voix_phonon_fr():
+    """Télécharge les 15 voix françaises du catalogue (≈4,5 Mo en tout).
+
+    Les voix sont minuscules : on ne fait pas cliquer 15 fois, le modèle
+    installé les apporte toutes (les autres langues restent à la carte)."""
+    try:
+        installes = _phonon_voix_installees()
+        manquantes = [v["voice_id"] for v in _phonon_catalogue()
+                      if v.get("language") == "fr" and v["voice_id"] not in installes]
+        if not manquantes:
+            PHONON_DL.update({"actif": False, "faits": 0, "total": 0})
+            return
+        from huggingface_hub import hf_hub_download
+
+        PHONON_DL.update({"actif": True, "faits": 0, "total": len(manquantes)})
+        for vid in manquantes:
+            hf_hub_download(PHONON_VOIX_REPO, f"voices/{vid}.safetensors",
+                            token=os.environ.get("HF_TOKEN") or None)
+            PHONON_DL["faits"] = int(PHONON_DL["faits"]) + 1
+        print(f">> {len(manquantes)} voix Phonon FR installées avec le modèle.", flush=True)
+    except Exception as e:  # noqa: BLE001 — le modèle reste installé, les voix réessayeront
+        print(f">> voix Phonon FR non téléchargées : {e}", flush=True)
+    finally:
+        PHONON_DL["actif"] = False
+
+
+_phonon_topup_en_cours = False
+
+
+def _assurer_voix_phonon_fr():
+    """Rattrape les voix FR manquantes en arrière-plan (modèle déjà installé)."""
+    global _phonon_topup_en_cours
+    if _phonon_topup_en_cours:
+        return
+    try:
+        installes = _phonon_voix_installees()
+        manquantes = [v for v in _phonon_catalogue()
+                      if v.get("language") == "fr" and v["voice_id"] not in installes]
+    except Exception:  # noqa: BLE001 — catalogue injoignable : rien à rattraper
+        return
+    if not manquantes:
+        return
+    _phonon_topup_en_cours = True
+
+    def tache():
+        global _phonon_topup_en_cours
+        try:
+            _installer_voix_phonon_fr()
+        finally:
+            _phonon_topup_en_cours = False
+
+    threading.Thread(target=tache, daemon=True).start()
+
+
 def _installer_modele(modele_id: str):
     m = _modele_catalogue(modele_id)
     try:
@@ -924,18 +1377,18 @@ def _installer_modele(modele_id: str):
         if not m.get("sans_poids") and not _est_installe(m["repo"]):
             from huggingface_hub import snapshot_download
 
-            snapshot_download(m["repo"], token=os.environ.get("HF_TOKEN") or None)
+            snapshot_download(m["repo"], token=os.environ.get("HF_TOKEN") or None,
+                              allow_patterns=m.get("instantane_motifs"))
+        if m["moteur"] == "phonon":
+            _installer_voix_phonon_fr()      # les 15 voix FR voyagent avec le modèle
         installations[modele_id] = {"etat": "pret"}
         print(f">> modèle {m['label']} installé.", flush=True)
     except Exception as e:  # noqa: BLE001 — remonté au client via /api/modeles
         msg = str(e)
-        aide = ""
-        if "restricted" in msg or "gated" in msg or "401" in msg:
-            msg = ("modèle protégé sur Hugging Face : accepte les conditions sur la page du modèle, "
-                   "crée un token hf_ sur huggingface.co/settings/tokens, colle-le dans « Token Hugging Face » "
-                   "du studio, puis clique à nouveau sur Installer")
-            aide = "gated"
-        installations[modele_id] = {"etat": "erreur", "erreur": msg[:300], "aide": aide}
+        if "restricted" in msg or "gated" in msg or "401" in msg or "403" in msg:
+            installations[modele_id] = {"etat": "erreur", **_diagnostic_gated(m["repo"], msg)}
+        else:
+            installations[modele_id] = {"etat": "erreur", "erreur": msg[:300], "aide": ""}
 
 
 @app.post("/api/modeles/{modele_id}/installer", status_code=202)
@@ -968,6 +1421,8 @@ def supprimer_modele(modele_id: str):
         raise HTTPException(409, "génération en cours : attends sa fin avant de supprimer")
     if moteur_pret == m["moteur"]:
         decharger_modele()
+    if m["moteur"] == "phonon":
+        _liberer_phonon()          # le moteur Phonon vit à côté : à libérer soi-même
     cache = _cache_modele(m["repo"])
     if cache.exists():
         shutil.rmtree(cache)
@@ -1155,14 +1610,15 @@ def definir_voix(audio: UploadFile = File(...)):
     return {"id": h, "transcript": transcripts[h], "duree": duree_audio(wav), "source": nom}
 
 
-def _cible_implicite(piper: dict | None) -> str | None:
+def _cible_implicite(voix_prete: bool) -> str | None:
     """Moteur de clonage à charger automatiquement pour cette génération.
 
-    Les voix Piper sont co-résidentes (cache à part) : une génération Piper
-    ne bascule plus rien et ne décharge plus le moteur de clonage. Un clone
-    alors que le moteur de clonage n'est pas prêt → chargement du dernier
-    moteur de clonage utilisé (moteur_lourd), sans rien décharger."""
-    if piper:
+    Les voix prêtes à l'emploi (Piper, Phonon) sont co-résidentes (cache à
+    part) : leur génération ne bascule plus rien et ne décharge plus le
+    moteur de clonage. Un clone alors que le moteur de clonage n'est pas
+    prêt → chargement du dernier moteur de clonage utilisé (moteur_lourd),
+    sans rien décharger."""
+    if voix_prete:
         return None
     if moteur_pret != moteur_lourd and moteur_lourd in CHARGEURS:
         return moteur_lourd
@@ -1188,6 +1644,7 @@ def lancer_generation(req: dict = Body(...)):
         raise HTTPException(400, f"tonalité entre {TONALITE_MIN:g} et {TONALITE_MAX:g} demi-tons")
     reference = None
     piper = None
+    phonon = None
     piper_voix = str(req.get("piper_voix") or "")
     if piper_voix:
         if not PIPER_ID_VALIDE.fullmatch(piper_voix) or piper_voix not in _piper_voix_installees():
@@ -1202,46 +1659,54 @@ def lancer_generation(req: dict = Body(...)):
                 if locuteur < 0:
                     raise HTTPException(400, "locuteur invalide")
         piper = {"voix": piper_voix, "locuteur": locuteur}
-    elif req.get("reference_id") or voix_courante:
-        reference_id = str(req.get("reference_id") or "")
-        if reference_id:
-            if not re.fullmatch(r"[a-f0-9]{12,64}", reference_id):
-                raise HTTPException(400, "identifiant de voix invalide")
-            fichier_ref = VOIX / f"ref_{reference_id}.wav"
-            if not fichier_ref.exists():
-                raise HTTPException(404, "voix de bibliothèque introuvable")
-            infos_ref = info_voix(reference_id, fichier_ref)
-            reference = {"id": reference_id, "wav": fichier_ref,
-                         "transcript": infos_ref["transcript"], "source": infos_ref["nom"]}
-        else:
-            reference = dict(voix_courante)
-    elif moteur_actif == "piper":
-        raise HTTPException(400, "aucune voix Piper sélectionnée — choisis-en une dans le catalogue")
     else:
-        raise HTTPException(400, "aucune voix définie : choisis ou enregistre un audio d'abord")
-    if erreur_modele and not piper and moteur_pret is None:
+        phonon_voix = str(req.get("phonon_voix") or "")
+        if phonon_voix:
+            if not PHONON_ID_VALIDE.fullmatch(phonon_voix) or phonon_voix not in _phonon_voix_installees():
+                raise HTTPException(400, "voix Phonon inconnue ou non téléchargée — choisis-en une dans le catalogue")
+            phonon = {"voix": phonon_voix}
+        elif req.get("reference_id") or voix_courante:
+            reference_id = str(req.get("reference_id") or "")
+            if reference_id:
+                if not re.fullmatch(r"[a-f0-9]{12,64}", reference_id):
+                    raise HTTPException(400, "identifiant de voix invalide")
+                fichier_ref = VOIX / f"ref_{reference_id}.wav"
+                if not fichier_ref.exists():
+                    raise HTTPException(404, "voix de bibliothèque introuvable")
+                infos_ref = info_voix(reference_id, fichier_ref)
+                reference = {"id": reference_id, "wav": fichier_ref,
+                             "transcript": infos_ref["transcript"], "source": infos_ref["nom"]}
+            else:
+                reference = dict(voix_courante)
+        elif moteur_actif == "piper":
+            raise HTTPException(400, "aucune voix Piper sélectionnée — choisis-en une dans le catalogue")
+        elif moteur_actif == "phonon":
+            raise HTTPException(400, "aucune voix Phonon sélectionnée — choisis-en une dans le catalogue")
+        else:
+            raise HTTPException(400, "aucune voix définie : choisis ou enregistre un audio d'abord")
+    voix_prete = bool(piper or phonon)
+    if erreur_modele and not voix_prete and moteur_pret is None:
         raise HTTPException(503, f"Le modèle n’a pas pu être chargé : {erreur_modele}")
     if moteur_eteint:
         raise HTTPException(409, "aucun moteur n’est chargé — active un modèle dans l’onglet Modèles")
     if any(j.get("etat") in ("attente", "chargement", "generation") for j in jobs.values()):
         raise HTTPException(409, "une génération est déjà en cours")
-    cible = _cible_implicite(piper)
+    cible = _cible_implicite(voix_prete)
     if cible and not verrou_gen.locked():
         # le moteur de clonage manque : chargement en arrière-plan, sans
-        # rien décharger — les voix Piper restent résidentes à côté, un
-        # livre qui mélange clone et Piper ne recharge plus à chaque segment.
-        # Jamais pendant une synthèse en cours : deux charges de front font
-        # tomber MPS (assertion Metal au milieu d'une génération) ; c'est la
-        # demande suivante qui relancera le chargement si besoin.
+        # rien décharger — les voix prêtes restent résidentes à côté, un
+        # livre qui mélange clone et voix du catalogue ne recharge plus à
+        # chaque segment. Jamais pendant une synthèse en cours : deux charges
+        # de front font tomber MPS (assertion Metal au milieu d'une génération).
         threading.Thread(target=charger_modele, args=(cible,), daemon=True).start()
-    elif modele is None and not piper and not verrou_chargement.locked():
+    elif modele is None and not voix_prete and not verrou_chargement.locked():
         raise HTTPException(409, "aucun moteur n’est chargé — active un modèle dans l’onglet Modèles")
     job = uuid.uuid4().hex[:10]
     jobs[job] = {"etat": "attente", "debut": time.time()}
     threading.Thread(
         target=executer_generation,
         args=(job, texte, vitesse, (req.get("transcript") or "").strip(), reference),
-        kwargs={"piper": piper, "tonalite": tonalite},
+        kwargs={"piper": piper, "phonon": phonon, "tonalite": tonalite},
         daemon=True,
     ).start()
     return {"job": job}
@@ -1280,12 +1745,12 @@ def _filtres_audio(vitesse: float, tonalite: float, vitesse_wav: float, sample_r
     return filtres
 
 
-def executer_generation(job, texte, vitesse, transcript, reference=None, piper=None, tonalite=0.0):
+def executer_generation(job, texte, vitesse, transcript, reference=None, piper=None, phonon=None, tonalite=0.0):
     try:
         # Normalisation française commune : « M. » → Monsieur, « Louis XVI » →
         # « Louis seize », « 1789 » → « mille sept cent… ». Le texte affiché
         # dans le studio reste la référence ; seule la synthèse reçoit la
-        # forme développée.
+        # forme développée. Phonon n'épelle pas les nombres : indispensable.
         texte = normalisation.normaliser(texte)
         debut = time.monotonic()
         with verrou_gen:
@@ -1310,6 +1775,11 @@ def executer_generation(job, texte, vitesse, transcript, reference=None, piper=N
                 wav = np.concatenate([m.audio_int16_array for m in morceaux])
                 sample_rate = morceaux[0].sample_rate
                 vitesse_native = True          # vitesse déjà gérée par length_scale
+            elif phonon:
+                # Voix Phonon co-résidente, comme Piper : le moteur (~120 Mo)
+                # vit à côté du moteur de clonage, aucune bascule ni attente.
+                jobs[job]["etat"] = "generation"
+                wav, sample_rate = _synthese_phonon(texte, phonon["voix"])
             else:
                 jobs[job]["etat"] = "chargement"
                 depart_attente = time.monotonic()
@@ -1384,6 +1854,54 @@ def executer_generation(job, texte, vitesse, transcript, reference=None, piper=N
         jobs[job] = {"etat": "erreur", "erreur": str(e)[:500], "debut": jobs.get(job, {}).get("debut", time.time())}
 
 
+TRANSCRIPTIONS = SORTIES / "transcriptions"
+
+
+def _executer_transcription(job: str, wav: Path, nom: str):
+    """Transcrit un audio utilisateur (page Voix → Texte), hors verrou moteur."""
+    try:
+        texte = transcrire(wav)   # l'ASR tourne dans son propre venv, CPU
+        jobs[job] = {"etat": "pret", "texte": texte.strip(), "nom": nom,
+                     "debut": jobs[job]["debut"]}
+        wav.unlink(missing_ok=True)
+    except Exception as e:  # noqa: BLE001 — remonte au client via /api/job
+        jobs[job] = {"etat": "erreur", "erreur": str(e)[:400],
+                     "debut": jobs.get(job, {}).get("debut", time.time())}
+
+
+@app.post("/api/transcrire", status_code=202)
+def lancer_transcription(audio: UploadFile = File(...)):
+    """Voix → Texte : dépose un audio, récupère le texte (modèle ASR actif)."""
+    brut = audio.file.read()
+    if not brut:
+        raise HTTPException(400, "fichier audio vide")
+    if len(brut) > 200_000_000:
+        raise HTTPException(413, "fichier trop volumineux (200 Mo maximum)")
+    nom = audio.filename or "audio"
+    TRANSCRIPTIONS.mkdir(parents=True, exist_ok=True)
+    h = hashlib.md5(brut).hexdigest()[:12]
+    src = TRANSCRIPTIONS / f"src_{h}{Path(nom).suffix or '.webm'}"
+    src.write_bytes(brut)
+    wav = TRANSCRIPTIONS / f"{h}_16k.wav"     # jamais le même chemin que l'entrée
+    try:
+        convertir_wav(src, wav)
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        src.unlink(missing_ok=True)
+        detail = (getattr(exc, "stderr", "") or str(exc))[:300]
+        raise HTTPException(400, f"Conversion audio impossible : {detail or 'vérifie le fichier et ffmpeg'}") from exc
+    finally:
+        src.unlink(missing_ok=True)
+    # état « transcription » distinct : les gardes du moteur TTS (une
+    # génération à la fois) ne doivent pas bloquer une transcription.
+    if any(j.get("type") == "transcription" and j.get("etat") == "transcription"
+           for j in jobs.values()):
+        raise HTTPException(409, "une transcription est déjà en cours")
+    job = uuid.uuid4().hex[:10]
+    jobs[job] = {"etat": "transcription", "debut": time.time(), "type": "transcription", "nom": nom}
+    threading.Thread(target=_executer_transcription, args=(job, wav, nom), daemon=True).start()
+    return {"job": job, "nom": nom}
+
+
 @app.get("/api/job/{job_id}")
 def etat_job(job_id: str):
     j = jobs.get(job_id)
@@ -1452,7 +1970,7 @@ def _lecture_texte(texte: str) -> list[str]:
 
 
 def _lecture_flux(flux: dict, defaut: dict | None = None) -> dict:
-    """Valide la voix d'une phrase : Piper, clone, vitesse et tonalité.
+    """Valide la voix d'une phrase : Piper, Phonon, clone, vitesse et tonalité.
 
     `defaut` porte la voix du formulaire ; chaque segment d'un chapitre peut la
     remplacer (une voix par personnage, comme à la génération)."""
@@ -1483,23 +2001,29 @@ def _lecture_flux(flux: dict, defaut: dict | None = None) -> dict:
             if locuteur < 0:
                 raise HTTPException(400, "locuteur invalide")
         piper = {"voix": piper_voix, "locuteur": locuteur}
+    phonon = None
+    phonon_voix = str(flux.get("phonon_voix") or "")
+    if phonon_voix:
+        if not PHONON_ID_VALIDE.fullmatch(phonon_voix) or phonon_voix not in _phonon_voix_installees():
+            raise HTTPException(400, "voix Phonon inconnue ou non téléchargée — choisis-en une dans le catalogue")
+        phonon = {"voix": phonon_voix}
     reference = None
-    if piper is None:
-        reference_id = str(flux.get("reference_id") or "")
-        if reference_id:
-            if not re.fullmatch(r"[a-f0-9]{12,64}", reference_id):
-                raise HTTPException(400, "identifiant de voix invalide")
-            fichier_ref = VOIX / f"ref_{reference_id}.wav"
-            if not fichier_ref.exists():
-                raise HTTPException(404, "voix de bibliothèque introuvable")
-            infos = info_voix(reference_id, fichier_ref)
-            reference = {"id": reference_id, "wav": fichier_ref, "transcript": infos["transcript"]}
-        elif voix_courante:
-            reference = {"id": voix_courante["id"], "wav": voix_courante["wav"],
-                         "transcript": voix_courante.get("transcript", "")}
-        else:
-            raise HTTPException(400, "aucune voix définie : choisis ou enregistre un audio d'abord")
-    return {"piper": piper, "reference": reference, "vitesse": vitesse, "tonalite": tonalite}
+    if piper is None and phonon is None:
+         reference_id = str(flux.get("reference_id") or "")
+         if reference_id:
+             if not re.fullmatch(r"[a-f0-9]{12,64}", reference_id):
+                 raise HTTPException(400, "identifiant de voix invalide")
+             fichier_ref = VOIX / f"ref_{reference_id}.wav"
+             if not fichier_ref.exists():
+                 raise HTTPException(404, "voix de bibliothèque introuvable")
+             infos = info_voix(reference_id, fichier_ref)
+             reference = {"id": reference_id, "wav": fichier_ref, "transcript": infos["transcript"]}
+         elif voix_courante:
+             reference = {"id": voix_courante["id"], "wav": voix_courante["wav"],
+                          "transcript": voix_courante.get("transcript", "")}
+         else:
+             raise HTTPException(400, "aucune voix définie : choisis ou enregistre un audio d'abord")
+    return {"piper": piper, "phonon": phonon, "reference": reference, "vitesse": vitesse, "tonalite": tonalite}
 
 
 @app.post("/api/lire")
@@ -1542,17 +2066,21 @@ def lancer_lecture(req: dict = Body(...)):
     if verrou_gen.locked():
         raise HTTPException(409, "une génération est déjà en cours")
     moteur_cible = None
-    if any(p["flux"]["piper"] is None for p in phrases):
+    if any(p["flux"]["piper"] is None and p["flux"]["phonon"] is None for p in phrases):
         if erreur_modele and modele is None:
             raise HTTPException(503, f"Le modèle n’a pas pu être chargé : {erreur_modele}")
-        a_charger = _cible_implicite(None)
+        a_charger = _cible_implicite(False)
         moteur_cible = a_charger or moteur_pret
         if a_charger:
             threading.Thread(target=charger_modele, args=(a_charger,), daemon=True).start()
     lid = uuid.uuid4().hex[:10]
+    moteur_lecture = ("piper" if all(p["flux"]["piper"] for p in phrases)
+                      else "phonon" if all(p["flux"]["phonon"] for p in phrases)
+                      else "clonage" if any(p["flux"]["reference"] for p in phrases)
+                      else "piper+phonon")
     etat = {"id": lid, "etat": "attente", "total": len(phrases), "prets": 0, "index": 0,
             "erreur": "", "durees": [], "textes": [p["texte"] for p in phrases],
-            "moteur": "piper" if all(p["flux"]["piper"] for p in phrases) else "clonage",
+            "moteur": moteur_lecture,
             "debut": time.time(), "stop": threading.Event()}
     with verrou_lectures:
         LECTURES[lid] = etat
@@ -1620,6 +2148,20 @@ def _synthetiser_phrase(texte: str, reglage: dict, cible: Path) -> None:
                             "-filter:a", ",".join(filtres), str(apres)], check=True)
             apres.replace(cible)
         return
+    if reglage["phonon"]:
+        # Voix Phonon co-résidente : moteur ~120 Mo monté à côté, aucune bascule.
+        wav, sample_rate = _synthese_phonon(texte, reglage["phonon"]["voix"])
+        filtres = _filtres_audio(reglage["vitesse"], reglage["tonalite"], 1.0, sample_rate)
+        if filtres:
+            brute = cible.with_suffix(".brut.wav")
+            sf.write(brute, wav, sample_rate, subtype="PCM_16")
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(brute),
+                            "-filter:a", ",".join(filtres), str(cible)], check=True)
+            brute.unlink(missing_ok=True)
+        else:
+            sf.write(cible, wav, sample_rate, subtype="PCM_16")
+        return
+
 
     cache = _cache_voix(reglage["reference"])
     morceaux = []
@@ -2324,6 +2866,25 @@ def lancer_analyse(lid: str, req: dict = Body(default=None)):
 
     threading.Thread(target=tache, daemon=True).start()
     return {"ok": True, "etat": "en_cours"}
+
+
+@app.post("/api/livres/{lid}/attribuer")
+def attribuer_livre_local(lid: str):
+    """Attribue les voix aux rôles SANS IA : genre d'abord, réutilisation ensuite.
+
+    Étape 3 du parcours livre : gratuite et locale, elle ne consomme aucun
+    token et fonctionne même sans clé IA."""
+    lid = _id_livre(lid)
+    projet = livres.lire(LIVRES, lid)
+    if not projet:
+        raise HTTPException(404, "livre inconnu")
+    if not projet.get("cast"):
+        raise HTTPException(409, "aucun rôle détecté : lance d'abord l'analyse (étape 2) "
+                                 "ou attribue les voix à la main")
+    rapport = _attribution_auto(projet)
+    projet["analyse"] = {**(projet.get("analyse") or {}), "attribution_auto": rapport}
+    livres._ecrire_projet(LIVRES, lid, projet)
+    return {"ok": True, **rapport}
 
 
 @app.post("/api/livres/{lid}/automatiser", status_code=202)

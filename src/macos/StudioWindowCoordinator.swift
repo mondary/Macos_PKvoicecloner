@@ -9,10 +9,13 @@ final class StudioWindowCoordinator: ObservableObject {
 
     struct Request {
         let id = UUID()
-        let settingsSection: PKSettingsSection?
     }
 
-    @Published private(set) var request = Request(settingsSection: nil)
+    @Published private(set) var request = Request()
+
+    /// Page web à ouvrir dans le studio (#settings, #editor…) : les réglages
+    /// vivent dans l'interface web, le menu macOS ne fait que la router.
+    @Published var routeWeb: String?
 
     /// Cible du studio des livres : `#livres/<id>` ouvre un livre précis, nil la bibliothèque.
     @Published var urlStudioLivre: URL?
@@ -32,11 +35,12 @@ final class StudioWindowCoordinator: ObservableObject {
     private var presentationPending = false
     private var updateCheckPending = false
 
-    func present(settingsSection: PKSettingsSection? = nil, checkForUpdates: Bool = false) {
+    func present(route: String? = nil, checkForUpdates: Bool = false) {
         // Menu tracking must finish before activating or opening a window.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.request = Request(settingsSection: settingsSection)
+            self.request = Request()
+            self.routeWeb = route
             self.presentationPending = true
             self.updateCheckPending = checkForUpdates
             self.openStudioWindow?()
